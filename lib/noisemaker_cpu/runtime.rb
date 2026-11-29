@@ -836,13 +836,19 @@ module NoisemakerCpu
     # (Math.imul >>> 0, i.e. exact mod-2^32) and every accumulate/shift/xor
     # wraps with >>> 0, instead of the old raw-f64 operators. Mirror that
     # exactly; the final >>> 0 makes the xor chain unsigned before the f32
-    # snap. The seed offset is raw JS arithmetic, rounded only when stored
-    # back into p. Component i mixes in q[i+1] * q[i+2] (indices mod n).
+    # snap. The seed offset rounds to f32 (cpu_float) before any sum
+    # consumes it, and each lane sum rounds when stored into ps.
+    # Component i mixes in q[i+1] * q[i+2] (indices mod n).
     def _exact_uint_lcg_hash(p, seed)
-      seed_offset = seed.to_f * f32(0.1)
+      # The oracle's cpuSeedOffset is cpu_float((seed) * 0.10000000149011612):
+      # the f64 product rounds to f32 before any sum consumes it.
+      seed_offset = f32(seed.to_f * f32(0.1))
       ps = p.map { |value| f32(value.to_f + seed_offset) }
       q = ps.map do |value|
-        NoisemakerCpu::UintMath.u32(f32(value * 1000.0).to_i + 65_536)
+        scaled = f32(value * 1000.0)
+        # The oracle's `(x | 0)` maps NaN and +-Infinity to 0 (JS ToInt32);
+        # Ruby's Float#to_i would raise on them.
+        NoisemakerCpu::UintMath.u32(NoisemakerCpu::UintMath._int_operand(scaled) + 65_536)
       end
       n = q.length
       u32 = ->(value) { NoisemakerCpu::UintMath.u32(value) }

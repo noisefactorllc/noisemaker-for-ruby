@@ -145,6 +145,63 @@ class TestRuntime < Minitest::Test
     end
   end
 
+  def test_cpu_noise3d_hash4_preserves_quantized_words_and_final_float_bits
+    # Ported from noisemaker-for-cpu 8f6ad09 (test/noise3d-hash4.test.js):
+    # the canonical hash4 rounds the seed offset to f32, quantizes each
+    # point lane through an f32 multiply store, JS ToInt32 and the +65536
+    # wrap, mixes the words with exact mod-2^32 multiplies, and snaps the
+    # final xor chain to f32 before the /2^32 divide. The port splits the
+    # oracle's hash4 between the generated kernel (the offset adds) and this
+    # runtime helper (quantize + mix), so the offset adds run here and the
+    # helper sees seed 0.
+    u32 = ->(value) { NoisemakerCpu::UintMath.u32(value) }
+    umul = ->(left, right) { NoisemakerCpu::UintMath.umul(left, right) }
+    expected_bits = lambda do |point, k, seed|
+      seed_offset = @rt.f32(seed.to_f * @rt.f32(0.1))
+      lattice = k.map { |lane| @rt.f32(lane.to_f + seed_offset) }
+      shifted = point.each_index.map { |i| @rt.f32(point[i].to_f + lattice[i]) }
+      words = shifted.map do |lane|
+        u32.call(NoisemakerCpu::UintMath._int_operand(@rt.f32(lane * 1000.0)) + 65_536)
+      end
+      4.times { |i| words[i] = u32.call(umul.call(words[i], 1_664_525) + 1_013_904_223) }
+      mix = lambda do
+        words[0] = u32.call(words[0] + umul.call(words[1], words[2]))
+        words[1] = u32.call(words[1] + umul.call(words[2], words[3]))
+        words[2] = u32.call(words[2] + umul.call(words[3], words[0]))
+        words[3] = u32.call(words[3] + umul.call(words[0], words[1]))
+      end
+      mix.call
+      4.times { |i| words[i] = u32.call(words[i] ^ (words[i] >> 16)) }
+      mix.call
+      @rt.f32((words[0] ^ words[1] ^ words[2] ^ words[3]).to_f)
+          .fdiv(4_294_967_296.0)
+    end
+
+    points = [
+      [-1, -129, -17, 0],
+      [0x3a83126e, 0x3a83126f, 0x3a831270, 0xba83126f].map { |bits| [bits].pack('L<').unpack1('e') },
+      [2_147_483.5, 2_147_483.75, -2_147_483.5, -2_147_483.75],
+      [4_294_967.5, -4_294_967.5, 0, -0.0],
+      [Float::NAN, Float::INFINITY, -Float::INFINITY, -0.0],
+      [1, 7, -23, 3],
+    ]
+    offsets = [[1, 127.1, 269.5, 419.2], [0, 1, 1, 0], [0, 0, 0, 0],
+               [128.1, 270.5, 420.2, 419.2]]
+    [0, 1, 3, 42, 2_554_438_879, 3_288_234_145, 4_294_967_295].each do |seed|
+      points.each do |point|
+        offsets.each do |k|
+          seed_offset = @rt.f32(seed.to_f * @rt.f32(0.1))
+          lattice = k.map { |lane| @rt.f32(lane.to_f + seed_offset) }
+          shifted = point.each_index.map { |i| @rt.f32(point[i].to_f + lattice[i]) }
+          actual = @rt.cpu_noise3d_hash4(shifted, 0)
+          assert_equal [expected_bits.call(point, k, seed)].pack('e').unpack1('L<'),
+                       [actual].pack('e').unpack1('L<'),
+                       "seed=#{seed} p=#{point.inspect} k=#{k.inspect}"
+        end
+      end
+    end
+  end
+
   def test_cpu_perlin_hash3_matches_canonical_javascript_number_semantics
     # synth/perlin's 3D hash3 goes through the same exact-uint rewrite as
     # noise3d's hash4 (compile-glsl restoreUnsignedIntegerArithmetic). Without
