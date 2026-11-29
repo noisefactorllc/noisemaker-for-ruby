@@ -330,14 +330,14 @@ module NoisemakerCpu
       [normalized, effect_uniforms, surface_params]
     end
 
-    def self._texture_dimension(spec, axis, params, width, height, resources = nil)
+    def self._texture_dimension(spec, axis, params, width, height, resources = nil, min = 1)
       fallback = axis == :width ? width : height
       return fallback if spec.nil? || spec == "input" || spec == "screen" || spec == "auto" || spec == "resolution" || spec == "100%"
-      return [1, spec.round].max if spec.is_a?(Numeric)
+      return [min, spec.round].max if spec.is_a?(Numeric)
 
       if spec.is_a?(String)
         percent = /\A(\d+(?:\.\d+)?)%\z/.match(spec)
-        return [1, (fallback * percent[1].to_f / 100).round].max if percent
+        return [min, (fallback * percent[1].to_f / 100).round].max if percent
 
         raise "unsupported canonical texture dimension #{spec.inspect}"
       end
@@ -354,14 +354,14 @@ module NoisemakerCpu
           value *= spec["multiply"] if spec.key?("multiply")
           value = value**spec["power"] if spec.key?("power")
           value = spec["default"] if has_transform && !params.key?(spec["param"]) && !spec["default"].nil?
-          return [1, value.round].max
+          return [min, value.round].max
         end
         if spec.key?("screenDivide")
           divisor = params[spec["screenDivide"]]
           divisor = spec["default"] if divisor.nil?
           divisor = 1 if divisor.nil?
           divisor = [1, divisor].max
-          return [1, fallback.fdiv(divisor).ceil].max
+          return [min, fallback.fdiv(divisor).ceil].max
         end
         if spec.key?("scale")
           computed = (fallback * spec["scale"]).floor
@@ -369,7 +369,7 @@ module NoisemakerCpu
             computed = [spec["clamp"]["min"], computed].max unless spec["clamp"]["min"].nil?
             computed = [computed, spec["clamp"]["max"]].min unless spec["clamp"]["max"].nil?
           end
-          return [1, computed].max
+          return [min, computed].max
         end
       end
       raise "unsupported canonical texture dimension #{spec.inspect}"
@@ -384,15 +384,50 @@ module NoisemakerCpu
         return surface
       end
       spec = (eff["textures"] || {})[output_name] || {}
-      viewport = pass && pass["viewport"] || {}
-      width_spec = viewport.key?("w") && !viewport["w"].nil? ? viewport["w"] : (viewport["width"] || spec["width"])
-      height_spec = viewport.key?("h") && !viewport["h"].nil? ? viewport["h"] : (viewport["height"] || spec["height"])
       output = NoisemakerCpu::Surface.new(
-        _texture_dimension(width_spec, :width, params, width, height, resources),
-        _texture_dimension(height_spec, :height, params, width, height, resources)
+        _texture_dimension(spec["width"], :width, params, width, height, resources),
+        _texture_dimension(spec["height"], :height, params, width, height, resources)
       )
       output.format = spec["format"] || "rgba16f"
       output
+    end
+
+    # A pass declaring `clear` starts its attachments transparent black, matching
+    # the render-pass colour loadOp.
+    def self._restore_pass_backdrop(pass, destination, previous)
+      if pass["clear"]
+        destination.clear
+      elsif previous && previous.data.length == destination.data.length
+        destination.data.replace(previous.data)
+      else
+        destination.clear
+      end
+    end
+
+    # Resolves an authored pass viewport to attachment pixels. Authored y=0
+    # addresses the bottom row of the presented image; omitted and null origins
+    # resolve to 0.
+    def self._pass_viewport_box(pass, params, render_width, render_height, default_width, default_height)
+      spec = pass && pass["viewport"]
+      return nil unless spec.is_a?(Hash)
+
+      x = spec["x"].nil? ? 0 : _texture_dimension(spec["x"], :width, params, render_width, render_height, nil, 0)
+      y = spec["y"].nil? ? 0 : _texture_dimension(spec["y"], :height, params, render_width, render_height, nil, 0)
+      w = if !spec["w"].nil?
+            _texture_dimension(spec["w"], :width, params, render_width, render_height)
+          elsif !spec["width"].nil?
+            _texture_dimension(spec["width"], :width, params, render_width, render_height)
+          else
+            default_width
+          end
+      h = if !spec["h"].nil?
+            _texture_dimension(spec["h"], :height, params, render_width, render_height)
+          elsif !spec["height"].nil?
+            _texture_dimension(spec["height"], :height, params, render_width, render_height)
+          else
+            default_height
+          end
+      { "x" => x, "y" => y, "w" => w, "h" => h }
     end
 
     def self._condition_number(value)
@@ -794,6 +829,16 @@ module NoisemakerCpu
             sizes = destinations.map { |surface| [surface.width, surface.height] }.uniq
             raise "#{eff['func']} pass #{pass['name'].inspect} MRT dimensions differ" unless sizes.length == 1
 
+            viewport = _pass_viewport_box(
+              pass, state["params"], width, height, destinations[0].width, destinations[0].height
+            )
+            if viewport
+              mapped_names.each_with_index do |name, index|
+                previous = _texture_surface(state["resources"][name])
+                _restore_pass_backdrop(pass, destinations[index], previous)
+              end
+            end
+
             # Upstream binds the canvas size as `resolution` to every pass; the pixel
             # loop still covers the state-sized MRT destinations.
             ctx = NoisemakerCpu::Ctx.new(
@@ -806,7 +851,8 @@ module NoisemakerCpu
             )
 
             rendered = NoisemakerCpu::PassRunner.run_pass_mrt(
-              kernel, ctx, destinations[0].width, destinations[0].height, destinations.length
+              kernel, ctx, destinations[0].width, destinations[0].height, destinations.length,
+              viewport: viewport, destinations: (viewport ? destinations : nil)
             )
             rendered.each_with_index do |surface, index|
               surface.format = destinations[index].format
@@ -835,7 +881,7 @@ module NoisemakerCpu
             )
             if draw_op || scatter || mesh
               previous = _texture_surface(_resource_table(output_name, state, group_resources)[output_name])
-              destination.data.replace(previous.data) if previous && previous.data.length == destination.data.length
+              _restore_pass_backdrop(pass, destination, previous)
               result = destination
               if mesh
                 mesh_adapter = NoisemakerCpu::MeshRender.get_adapter(effect_id, pass["program"])
@@ -850,13 +896,20 @@ module NoisemakerCpu
                   pass, pass_uniforms, textures, result)
               end
             else
+              viewport = _pass_viewport_box(pass, state["params"], width, height, width, height)
+              if viewport
+                previous = _texture_surface(state["resources"][output_name])
+                _restore_pass_backdrop(pass, destination, previous)
+              end
               result = if compiled[:uses_derivatives]
                        NoisemakerCpu::PassRunner.run_pass_deriv(
-                           kernel, ctx, destination.width, destination.height
+                           kernel, ctx, destination.width, destination.height,
+                           viewport: viewport, destination: (viewport ? destination : nil)
                          )
                        else
                          NoisemakerCpu::PassRunner.run_pass(
-                           kernel, ctx, destination.width, destination.height
+                           kernel, ctx, destination.width, destination.height,
+                           viewport: viewport, destination: (viewport ? destination : nil)
                          )
                        end
             end

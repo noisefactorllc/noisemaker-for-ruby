@@ -106,7 +106,7 @@ class TestOutputRuntime < Minitest::Test
     assert_equal NoisemakerCpu::SinkManager, NoisemakerCpu.const_get(:SinkManager)
   end
 
-  def with_viewport_scale_fixture
+  def with_viewport_fixture
     original_meta = NoisemakerCpu::Renderer.instance_variable_get(:@meta)
     original_kernel_for = NoisemakerCpu::Renderer.method(:_kernel_for)
     resolution = lambda do |ctx, out|
@@ -114,29 +114,75 @@ class TestOutputRuntime < Minitest::Test
       out[0, 4] = [res[0], res[1], 0, 1]
     end
     copy = lambda do |ctx, out|
-      out[0, 4] = ctx.textures.fetch("input").data[0, 4]
+      source = ctx.textures.fetch("input")
+      fx, fy = ctx.frag_coord
+      x = fx - 0.5
+      y = source.height - fy
+      base = ((y.to_i * source.width) + x.to_i) * 4
+      out[0, 4] = source.data[base, 4]
+    end
+    fill = lambda do |ctx, out|
+      out[0, 4] = [ctx.uniforms["value"], 0, 0, 1]
     end
     meta = {
       "effects" => {
         "filter/viewportScale" => {
           "namespace" => "filter", "func" => "viewportScale", "kind" => "filter",
           "domain" => "viewport-scale", "params" => {}, "paramOrder" => [],
+          "textures" => {
+            "_scaled" => { "width" => "input", "height" => "input", "format" => "rgba16f" },
+            "outputTex" => { "width" => "input", "height" => "input", "format" => "rgba16f" }
+          },
           "passes" => [
             {
               "name" => "writeScaled", "key" => "filter/viewportScale:writeScaled",
               "inputs" => {}, "outputs" => { "fragColor" => "_scaled" },
               "viewport" => { "w" => { "scale" => 0.5, "clamp" => { "min" => 8, "max" => 128 } },
                               "h" => { "scale" => 0.25 } }
+            },
+            {
+              "name" => "readBack", "key" => "filter/viewportScale:readBack",
+              "inputs" => { "input" => "_scaled" }, "outputs" => { "fragColor" => "outputTex" }
             }
           ]
         },
-        "filter/viewportCopy" => {
-          "namespace" => "filter", "func" => "viewportCopy", "kind" => "filter",
+        # Base fill then a viewport-boxed inset over the same attachment
+        "filter/viewportBox" => {
+          "namespace" => "filter", "func" => "viewportBox", "kind" => "filter",
           "domain" => "viewport-scale", "params" => {}, "paramOrder" => [],
+          "textures" => {
+            "outputTex" => { "width" => "input", "height" => "input", "format" => "rgba16f" }
+          },
           "passes" => [
             {
-              "name" => "copy", "key" => "filter/viewportCopy:copy",
-              "inputs" => { "input" => "_scaled" }, "outputs" => { "fragColor" => "outputTex" }
+              "name" => "base", "key" => "filter/viewportBox:fill",
+              "uniforms" => { "value" => 0 }, "inputs" => {}, "outputs" => { "fragColor" => "outputTex" }
+            },
+            {
+              "name" => "inset", "key" => "filter/viewportBox:fill",
+              "uniforms" => { "value" => 1 }, "clear" => false,
+              "viewport" => { "x" => 0, "y" => 0, "w" => 32, "h" => 32 },
+              "inputs" => {}, "outputs" => { "fragColor" => "outputTex" }
+            }
+          ]
+        },
+        # A null viewport origin resolves to 0,0 like an omitted one
+        "filter/viewportNullOrigin" => {
+          "namespace" => "filter", "func" => "viewportNullOrigin", "kind" => "filter",
+          "domain" => "viewport-scale", "params" => {}, "paramOrder" => [],
+          "textures" => {
+            "outputTex" => { "width" => "input", "height" => "input", "format" => "rgba16f" }
+          },
+          "passes" => [
+            {
+              "name" => "base", "key" => "filter/viewportNullOrigin:fill",
+              "uniforms" => { "value" => 0 }, "inputs" => {}, "outputs" => { "fragColor" => "outputTex" }
+            },
+            {
+              "name" => "inset", "key" => "filter/viewportNullOrigin:fill",
+              "uniforms" => { "value" => 1 }, "clear" => false,
+              "viewport" => { "x" => nil, "y" => nil, "w" => 16, "h" => 16 },
+              "inputs" => {}, "outputs" => { "fragColor" => "outputTex" }
             }
           ]
         }
@@ -144,7 +190,9 @@ class TestOutputRuntime < Minitest::Test
     }
     kernels = {
       "filter/viewportScale:writeScaled" => { kernel: resolution, uses_derivatives: false },
-      "filter/viewportCopy:copy" => { kernel: copy, uses_derivatives: false }
+      "filter/viewportScale:readBack" => { kernel: copy, uses_derivatives: false },
+      "filter/viewportBox:fill" => { kernel: fill, uses_derivatives: false },
+      "filter/viewportNullOrigin:fill" => { kernel: fill, uses_derivatives: false }
     }
     NoisemakerCpu::Renderer.instance_variable_set(:@meta, meta)
     NoisemakerCpu::Renderer.define_singleton_method(:_kernel_for, ->(key) { kernels.fetch(key) })
@@ -154,21 +202,122 @@ class TestOutputRuntime < Minitest::Test
     NoisemakerCpu::Renderer.define_singleton_method(:_kernel_for, original_kernel_for)
   end
 
-  def test_viewport_scale_destination_resolution_and_clamps
-    [
-      [64, 32, 16.0],
-      [8, 8, 2.0],
-      [512, 128, 128.0]
-    ].each do |(width, expected_w, expected_h)|
-      result = with_viewport_scale_fixture do
-        NoisemakerCpu::Renderer.render_dsl(
-          "search filter\nviewportScale().write(o0)\nrender(o0)",
-          width: width, height: width
-        )
-      end
-      assert_equal expected_w, result.data[0], "viewport w at input #{width}x#{width}"
-      assert_equal expected_h, result.data[1], "viewport h at input #{width}x#{width}"
+  def assert_pixel_at(surface, x, y, expected, message = nil)
+    base = (y * surface.width + x) * 4
+    assert_equal expected, surface.data[base, 4], message
+  end
+
+  def test_viewport_scale_renders_the_boxed_region_of_the_full_size_destination
+    result = with_viewport_fixture do
+      NoisemakerCpu::Renderer.render_dsl(
+        "search filter\nviewportScale().write(o0)\nrender(o0)",
+        width: 64, height: 64
+      )
     end
+    # Box { w: 32, h: 16 } covers presented rows 48..63, columns 0..31.
+    assert_pixel_at(result, 0, 63, [64.0, 64.0, 0, 1], "box bottom-left")
+    assert_pixel_at(result, 31, 48, [64.0, 64.0, 0, 1], "box top-right")
+    assert_pixel_at(result, 32, 63, [0, 0, 0, 0], "outside box columns")
+    assert_pixel_at(result, 0, 47, [0, 0, 0, 0], "outside box rows")
+
+    # Test min clamping: width 8 -> 8 * 0.5 = 4, clamped up to min: 8
+    clamped_min = with_viewport_fixture do
+      NoisemakerCpu::Renderer.render_dsl(
+        "search filter\nviewportScale().write(o0)\nrender(o0)",
+        width: 8, height: 8
+      )
+    end
+    assert_pixel_at(clamped_min, 0, 7, [8.0, 8.0, 0, 1], "min-clamped box")
+    assert_pixel_at(clamped_min, 0, 5, [0, 0, 0, 0], "outside min-clamped box")
+
+    # Test max clamping: width 512 -> 512 * 0.5 = 256, clamped down to max: 128
+    clamped_max = with_viewport_fixture do
+      NoisemakerCpu::Renderer.render_dsl(
+        "search filter\nviewportScale().write(o0)\nrender(o0)",
+        width: 512, height: 512
+      )
+    end
+    assert_pixel_at(clamped_max, 0, 511, [512.0, 512.0, 0, 1], "max-clamped box")
+    assert_pixel_at(clamped_max, 128, 511, [0, 0, 0, 0], "outside max-clamped box")
+  end
+
+  def test_a_viewport_boxed_pass_renders_the_full_frame_and_keeps_the_base_content_outside_the_box
+    result = with_viewport_fixture do
+      NoisemakerCpu::Renderer.render_dsl(
+        "search filter\nviewportBox().write(o0)\nrender(o0)",
+        width: 64, height: 64
+      )
+    end
+    assert_equal 64, result.width
+    assert_equal 64, result.height
+    # Bottom-of-presented-image convention: authored y=0 addresses the bottom row,
+    # so the box { x: 0, y: 0, w: 32, h: 32 } covers presented rows 32..63.
+    assert_pixel_at(result, 0, 63, [1, 0, 0, 1], "inset bottom-left")
+    assert_pixel_at(result, 31, 32, [1, 0, 0, 1], "inset top-left")
+    assert_pixel_at(result, 0, 0, [0, 0, 0, 1], "base top-left")
+    assert_pixel_at(result, 31, 31, [0, 0, 0, 1], "base above box")
+    assert_pixel_at(result, 63, 63, [0, 0, 0, 1], "base right of box")
+  end
+
+  def test_a_null_viewport_origin_resolves_to_0_0
+    result = with_viewport_fixture do
+      NoisemakerCpu::Renderer.render_dsl(
+        "search filter\nviewportNullOrigin().write(o0)\nrender(o0)",
+        width: 64, height: 64
+      )
+    end
+    # Box { x: 0, y: 0, w: 16, h: 16 } covers presented rows 48..63, columns 0..15.
+    assert_pixel_at(result, 0, 63, [1, 0, 0, 1], "inset bottom-left")
+    assert_pixel_at(result, 15, 48, [1, 0, 0, 1], "inset top-right")
+    assert_pixel_at(result, 16, 63, [0, 0, 0, 1], "base right of box")
+    assert_pixel_at(result, 0, 47, [0, 0, 0, 1], "base above box")
+    assert_pixel_at(result, 0, 0, [0, 0, 0, 1], "base top-left")
+  end
+
+  def test_restore_pass_backdrop_clears_a_pass_that_declares_clear_and_otherwise_restores_the_previous_attachment
+    previous = NoisemakerCpu::Surface.new(2, 2)
+    previous.data.fill(0.5)
+
+    # A `clear` pass matches upstream's colour loadOp: the attachment starts
+    # transparent black even when a previous attachment of the same shape exists.
+    cleared = NoisemakerCpu::Surface.new(2, 2)
+    cleared.data.fill(0.25)
+    NoisemakerCpu::Renderer._restore_pass_backdrop({ "clear" => true }, cleared, previous)
+    assert_equal Array.new(16, 0.0), cleared.data
+
+    # Without `clear` the previous contents accumulate across iterations.
+    restored = NoisemakerCpu::Surface.new(2, 2)
+    NoisemakerCpu::Renderer._restore_pass_backdrop({}, restored, previous)
+    assert_equal previous.data, restored.data
+
+    # A previous attachment of a different shape restores as a clear, as before.
+    mismatch = NoisemakerCpu::Surface.new(2, 1)
+    mismatch.data.fill(0.75)
+    NoisemakerCpu::Renderer._restore_pass_backdrop({}, mismatch, previous)
+    assert_equal Array.new(8, 0.0), mismatch.data
+  end
+
+  def test_destination_reuses_a_bound_output_at_its_own_size_regardless_of_an_authored_viewport
+    definition = {
+      "id" => "test/effect",
+      "textures" => { "state" => { "width" => 8, "height" => 8, "format" => "rgba16f" } }
+    }
+    bound = NoisemakerCpu::Surface.new(8, 8)
+    bound.format = "rgba32f"
+    resources = { "state" => NoisemakerCpu::Renderer::TextureBinding.new(bound) }
+
+    reused = NoisemakerCpu::Renderer._destination(
+      definition, "state", {}, 16, 16,
+      pass: { "viewport" => { "w" => 3, "h" => 2 } }, resources: resources
+    )
+    assert_equal 8, reused.width
+    assert_equal 8, reused.height
+    assert_equal "rgba32f", reused.format
+
+    plain = NoisemakerCpu::Renderer._destination(definition, "state", {}, 16, 16, pass: nil, resources: resources)
+    assert_equal 8, plain.width
+    assert_equal 8, plain.height
+    assert_equal "rgba32f", plain.format
   end
 
   def test_sink_manager_configures_current_and_later_sinks

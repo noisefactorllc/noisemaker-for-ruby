@@ -79,17 +79,31 @@ module NoisemakerCpu
       end
     end
 
-    def self.run_pass(kernel, ctx, width, height)
-      surf = NoisemakerCpu::Surface.new(width, height)
+    # Limits the pixel loop to an authored pass viewport box, resolved to
+    # attachment pixels (authored y=0 is the bottom row of the presented
+    # image). Nil renders the whole attachment.
+    def self._viewport_window(viewport, width, height)
+      return [0, height, 0, width] if viewport.nil?
+
+      row_start = [0, height - viewport["y"] - viewport["h"]].max
+      row_end = [height, height - viewport["y"]].min
+      col_start = [0, viewport["x"]].max
+      col_end = [width, viewport["x"] + viewport["w"]].min
+      [row_start, row_end, col_start, col_end]
+    end
+
+    def self.run_pass(kernel, ctx, width, height, viewport: nil, destination: nil)
+      surf = destination || NoisemakerCpu::Surface.new(width, height)
       data = surf.data
       out = [0.0, 0.0, 0.0, 0.0]
       fw = 0.0 + width
       fh = 0.0 + height
       ctx.resolution = [fw, fh] if ctx.resolution.nil?
-      (0..height - 1).each do |y|
+      row_start, row_end, col_start, col_end = _viewport_window(viewport, width, height)
+      (row_start..row_end - 1).each do |y|
         fy = height - y - 0.5
         base = y * width * 4
-        (0..width - 1).each do |x|
+        (col_start..col_end - 1).each do |x|
           fx = x + 0.5
           ctx.frag_coord = [fx, fy, 0.0, 1.0]
           ctx.uv = [_f32(fx.fdiv(fw)), _f32(fy.fdiv(fh))]
@@ -101,16 +115,17 @@ module NoisemakerCpu
       surf
     end
 
-    def self.run_pass_mrt(kernel, ctx, width, height, destination_count)
-      surfaces = Array.new(destination_count) { NoisemakerCpu::Surface.new(width, height) }
+    def self.run_pass_mrt(kernel, ctx, width, height, destination_count, viewport: nil, destinations: nil)
+      surfaces = destinations || Array.new(destination_count) { NoisemakerCpu::Surface.new(width, height) }
       out = Array.new(destination_count * 4, 0.0)
       fw = 0.0 + width
       fh = 0.0 + height
       ctx.resolution = [fw, fh] if ctx.resolution.nil?
-      (0..height - 1).each do |y|
+      row_start, row_end, col_start, col_end = _viewport_window(viewport, width, height)
+      (row_start..row_end - 1).each do |y|
         fy = height - y - 0.5
         base = y * width * 4
-        (0..width - 1).each do |x|
+        (col_start..col_end - 1).each do |x|
           fx = x + 0.5
           ctx.frag_coord = [fx, fy, 0.0, 1.0]
           ctx.uv = [_f32(fx.fdiv(fw)), _f32(fy.fdiv(fh))]
@@ -131,8 +146,8 @@ module NoisemakerCpu
     # (arguments captured, no edge clamping -- probes may fall outside the
     # image like the GPU); each real pixel then replays with FINE derivatives
     # selected by its parity.
-    def self.run_pass_deriv(kernel, ctx, width, height)
-      surf = NoisemakerCpu::Surface.new(width, height)
+    def self.run_pass_deriv(kernel, ctx, width, height, viewport: nil, destination: nil)
+      surf = destination || NoisemakerCpu::Surface.new(width, height)
       data = surf.data
       rt = ctx.rt
       fw = 0.0 + width
@@ -152,9 +167,10 @@ module NoisemakerCpu
 
       lane_cache = {}
       diff_cache = {}
-      (0..height - 1).each do |y|
+      row_start, row_end, col_start, col_end = _viewport_window(viewport, width, height)
+      (row_start..row_end - 1).each do |y|
         fy = height - y - 0.5
-        (0..width - 1).each do |x|
+        (col_start..col_end - 1).each do |x|
           fx = x + 0.5
           pixel_x = x
           pixel_y = height - 1 - y # bottom-left pixel row
