@@ -3,7 +3,7 @@ run_pixel = lambda do |ctx, out|
   rt = ctx.rt
   u = ctx.uniforms
   g = {}
-  lighting__vec3_vec3_vec3 = sampleAtlasTexel__sampler2D_ivec3_bool = interpolateAtlas__vec4_vec4_float = atlasCoords__vec3 = sampleAtlasCoords__sampler2D_struct1_bool = sampleAtlas__sampler2D_vec3_bool = isSolid__struct1 = traceIsosurface__vec3_vec3_float_float = isosurfaceNormal__vec3_vec3 = voxelOccupied__ivec3 = exposedFace__ivec3_bvec3_ivec3_vec3 = inverseRotation__vec3 = forwardRotation__vec3 = renderPerspective__vec2 = main__void = nil
+  lighting__vec3_vec3_vec3 = sampleAtlasTexel__sampler2D_ivec3_bool = interpolateAtlas__vec4_vec4_float = atlasCoords__vec3 = sampleAtlasCoords__sampler2D_struct1_bool = sampleAtlas__sampler2D_vec3_bool = isSolid__struct1 = traceIsosurface__vec3_vec3_float_float = isosurfaceNormal__vec3_vec3 = voxelOccupied__ivec3 = exposedFace__ivec3_bvec3_ivec3_vec3 = inverseRotation__vec3 = forwardRotation__vec3 = renderPerspective__vec2 = pin__float = pin3__vec3 = productError__float_float_float = divRound__float_float = main__void = nil
   _retc = nil
   _u__FILTERING = u.key?('FILTERING') ? u['FILTERING'] : 0
   _u__VIEW_MODE = u.key?('VIEW_MODE') ? u['VIEW_MODE'] : 0
@@ -346,55 +346,102 @@ run_pixel = lambda do |ctx, out|
       nextT[0] = rt.f32(rt.binary('+', nextT[0], (((crossed[0])) * (delta[0])), 1, 'float')); nextT[1] = rt.f32(rt.binary('+', nextT[1], (((crossed[1])) * (delta[1])), 1, 'float')); nextT[2] = rt.f32(rt.binary('+', nextT[2], (((crossed[2])) * (delta[2])), 1, 'float'))
     end
   end
+  pin__float = lambda do |x|
+    bound = nil
+    bound = rt.binary('*', rt.f(1.0000000150474662e+30), rt.swizzle(_u_resolution, 'x'), 1, 'float')
+    return rt.component_wise('min', rt.component_wise('max', x, rt.unary('-', bound)), bound)
+  end
+  pin3__vec3 = lambda do |v|
+    v = rt.copy(v, 'float')
+    bound = nil
+    bound = rt.construct(3, rt.binary('*', rt.f(1.0000000150474662e+30), rt.swizzle(_u_resolution, 'x'), 1, 'float'))
+    return rt.component_wise('min', rt.component_wise('max', v, rt.unary('-', bound)), bound)
+  end
+  productError__float_float_float = lambda do |a, b, p|
+    ah = nil; al = nil; bh = nil; bl = nil; sa = nil; sb = nil
+    sa = pin__float.call(rt.binary('*', rt.f(4097), a, 1, 'float'))
+    ah = pin__float.call(rt.binary('-', sa, pin__float.call(rt.binary('-', sa, a, 1, 'float')), 1, 'float'))
+    al = rt.binary('-', a, ah, 1, 'float')
+    sb = pin__float.call(rt.binary('*', rt.f(4097), b, 1, 'float'))
+    bh = pin__float.call(rt.binary('-', sb, pin__float.call(rt.binary('-', sb, b, 1, 'float')), 1, 'float'))
+    bl = rt.binary('-', b, bh, 1, 'float')
+    return rt.binary('+', pin__float.call(rt.binary('+', pin__float.call(rt.binary('+', pin__float.call(rt.binary('-', pin__float.call(rt.binary('*', ah, bh, 1, 'float')), p, 1, 'float')), pin__float.call(rt.binary('*', ah, bl, 1, 'float')), 1, 'float')), pin__float.call(rt.binary('*', al, bh, 1, 'float')), 1, 'float')), pin__float.call(rt.binary('*', al, bl, 1, 'float')), 1, 'float')
+  end
+  divRound__float_float = lambda do |a, b|
+    p = nil; q = nil; r = nil
+    q = pin__float.call(rt.binary('/', a, b, 1, 'float'))
+    p = pin__float.call(rt.binary('*', q, b, 1, 'float'))
+    r = pin__float.call(rt.binary('-', pin__float.call(rt.binary('-', a, p, 1, 'float')), productError__float_float_float.call(q, b, p), 1, 'float'))
+    return pin__float.call(rt.binary('+', q, pin__float.call(rt.binary('/', r, b, 1, 'float')), 1, 'float'))
+  end
   main__void = lambda do
-    _for5_first = nil; aspect = nil; atlas = nil; cell = nil; color = nil; crossed = nil; density = nil; distance = nil; enter = nil; fullRes = nil; hit = nil; leave = nil; nearT = nil; nextT = nil; normal = nil; origin = nil; p = nil; right = nil; size = nil; span = nil; step = nil; up = nil; uv = nil
+    _for5_first = nil; aspect = nil; atlas = nil; baseFit = nil; baseOrigin = nil; cell = nil; color = nil; coord = nil; crossed = nil; density = nil; distance = nil; enter = nil; eps = nil; fitHeight = nil; fitWidth = nil; fullRes = nil; hit = nil; isoRight = nil; isoUp = nil; leave = nil; margin = nil; minZoom = nil; nearT = nil; nextT = nil; normal = nil; origin = nil; p = nil; px = nil; py = nil; right = nil; rightAxis = nil; rightOffset = nil; size = nil; span = nil; step = nil; up = nil; upOffset = nil; upXZ = nil; upY = nil; uv = nil; ux = nil; uy = nil
     g['fragColor'].replace((rt.construct(4, rt.binary_raw('*', _u_bgColor, _u_bgAlpha, 3, 'float'), _u_bgAlpha)).map { |c| rt.f32(c) })
     (begin g['geoOut'][0] = rt.f32(rt.f(0.5)); g['geoOut'][1] = rt.f32(rt.f(0.5)); g['geoOut'][2] = rt.f32(rt.f(1)); g['geoOut'][3] = rt.f32(rt.f(1)); g['geoOut'] end)
     fullRes = rt.construct(2, (rt.bool(rt.binary('>', rt.swizzle(_u_fullResolution, 'x'), rt.f(0))) ? (_u_fullResolution) : (_u_resolution)))
-    uv = rt.construct(2, rt.fdiv(rt.binary_raw('-', rt.binary_raw('+', rt.swizzle(ctx.frag_coord, 'xy'), _u_tileOffset, 2, 'float'), rt.binary_raw('*', fullRes, rt.f(0.5), 2, 'float'), 2, 'float'), rt.swizzle(fullRes, 'y')))
     aspect = rt.f(0.0)
+    baseFit = rt.f(0.0)
+    baseOrigin = rt.construct(3, 0.0)
     cell = rt.construct(3, 0.0, 'int')
+    coord = rt.construct(2, 0.0)
     crossed = rt.construct(3, 0.0)
     distance = rt.f(0.0)
     enter = rt.f(0.0)
+    eps = rt.f(0.0)
+    fitHeight = rt.f(0.0)
+    fitWidth = rt.f(0.0)
+    isoRight = rt.construct(3, 0.0)
+    isoUp = rt.construct(3, 0.0)
     leave = rt.f(0.0)
+    margin = rt.f(0.0)
+    minZoom = rt.f(0.0)
     nearT = rt.construct(3, 0.0)
     nextT = rt.construct(3, 0.0)
     normal = rt.construct(3, 0.0)
     origin = rt.construct(3, 0.0)
-    right = rt.construct(3, 0.0)
+    px = rt.f(0.0)
+    py = rt.f(0.0)
+    rightAxis = rt.f(0.0)
+    rightOffset = rt.construct(3, 0.0)
     size = rt.f(0.0)
     span = rt.f(0.0)
-    up = rt.construct(3, 0.0)
+    upOffset = rt.construct(3, 0.0)
+    upXZ = rt.f(0.0)
+    upY = rt.f(0.0)
+    uv = rt.construct(2, 0.0)
+    ux = rt.f(0.0)
+    uy = rt.f(0.0)
     if rt.bool(rt.binary('==', _u__VIEW_MODE, rt.i(2)))
+      uv = rt.construct(2, rt.fdiv(rt.binary_raw('-', rt.binary_raw('+', rt.swizzle(ctx.frag_coord, 'xy'), _u_tileOffset, 2, 'float'), rt.binary_raw('*', fullRes, rt.f(0.5), 2, 'float'), 2, 'float'), rt.swizzle(fullRes, 'y')))
       renderPerspective__vec2.call(uv)
     else
       size = rt.construct(1, _u_volumeSize)
-      aspect = rt.fdiv(rt.swizzle(fullRes, 'x'), rt.swizzle(fullRes, 'y'))
-      span = rt.fdiv(rt.binary('*', rt.binary('*', rt.component_wise('max', rt.f(1.632993221282959), rt.fdiv(rt.f(1.4142135381698608), aspect)), size, 1, 'float'), rt.f(1.0800000429153442), 1, 'float'), rt.component_wise('max', _u_zoom, rt.f(0.0010000000474974513)))
-      right = rt.construct(3, rt.f(0.70710676908493042), rt.f(0), rt.unary('-', rt.f(0.70710676908493042)))
-      up = rt.construct(3, rt.unary('-', rt.f(0.40824830532073975)), rt.f(0.81649661064147949), rt.unary('-', rt.f(0.40824830532073975)))
-      origin = rt.construct(3, rt.binary_raw('+', rt.binary_raw('+', rt.construct_raw(3, rt.binary('*', size, rt.f(2.5), 1, 'float')), rt.binary_raw('*', rt.binary_raw('*', right, rt.binary('+', rt.swizzle(uv, 'x'), _u_panX, 1, 'float'), 3, 'float'), span, 3, 'float'), 3, 'float'), rt.binary_raw('*', rt.binary_raw('*', up, rt.binary('+', rt.swizzle(uv, 'y'), _u_panY, 1, 'float'), 3, 'float'), span, 3, 'float'), 3, 'float'))
-      nearT = rt.construct(3, rt.binary_raw('-', origin, size, 3, 'float'))
-      enter = rt.component_wise('max', rt.component_wise('max', rt.swizzle(nearT, 'x'), rt.swizzle(nearT, 'y')), rt.swizzle(nearT, 'z'))
-      leave = rt.component_wise('min', rt.component_wise('min', rt.swizzle(origin, 'x'), rt.swizzle(origin, 'y')), rt.swizzle(origin, 'z'))
-      if rt.bool(rt.binary('>=', enter, leave))
-        return
-      end
-      distance = rt.component_wise('max', enter, rt.f(0))
-      cell = rt.component_wise('clamp', rt.construct(3, rt.construct(3, rt.component_wise('floor', rt.construct(3, ((origin[0]) - (((distance) + (rt.f(9.9999997473787516e-05))))), ((origin[1]) - (((distance) + (rt.f(9.9999997473787516e-05))))), ((origin[2]) - (((distance) + (rt.f(9.9999997473787516e-05)))))))), 'int'), rt.construct(3, rt.i(0), 'int'), rt.construct(3, rt.binary('-', _u_volumeSize, rt.i(1), 1, 'int'), 'int'))
-      nextT = rt.construct(3, rt.binary_raw('-', origin, rt.construct_raw(3, rt.construct(3, cell)), 3, 'float'))
-      normal = rt.construct(3, rt.f(0), rt.f(0), rt.f(1))
-      if rt.bool((rt.bool(rt.binary('>=', rt.swizzle(nearT, 'y'), rt.swizzle(nearT, 'x'))) && rt.bool(rt.binary('>=', rt.swizzle(nearT, 'y'), rt.swizzle(nearT, 'z'))) ? 1 : 0))
-        (begin normal[0] = rt.f32(rt.f(0)); normal[1] = rt.f32(rt.f(1)); normal[2] = rt.f32(rt.f(0)); normal end)
-      else
-        if rt.bool(rt.binary('>=', rt.swizzle(nearT, 'x'), rt.swizzle(nearT, 'z')))
-          (begin normal[0] = rt.f32(rt.f(1)); normal[1] = rt.f32(rt.f(0)); normal[2] = rt.f32(rt.f(0)); normal end)
-        end
-      end
       hit = [rt.f(0.0), rt.construct(3, 0.0), [rt.construct(3, 0.0, 'int'), rt.construct(3, 0.0)]]
       p = rt.construct(3, 0.0)
+      right = rt.construct(3, 0.0)
+      up = rt.construct(3, 0.0)
       if rt.bool(rt.binary('==', _u__FILTERING, rt.i(0)))
+        uv = rt.construct(2, rt.fdiv(rt.binary_raw('-', rt.binary_raw('+', rt.swizzle(ctx.frag_coord, 'xy'), _u_tileOffset, 2, 'float'), rt.binary_raw('*', fullRes, rt.f(0.5), 2, 'float'), 2, 'float'), rt.swizzle(fullRes, 'y')))
+        aspect = rt.fdiv(rt.swizzle(fullRes, 'x'), rt.swizzle(fullRes, 'y'))
+        span = rt.fdiv(rt.binary('*', rt.binary('*', rt.component_wise('max', rt.f(1.632993221282959), rt.fdiv(rt.f(1.4142135381698608), aspect)), size, 1, 'float'), rt.f(1.0800000429153442), 1, 'float'), rt.component_wise('max', _u_zoom, rt.f(0.0010000000474974513)))
+        right = rt.construct(3, rt.f(0.70710676908493042), rt.f(0), rt.unary('-', rt.f(0.70710676908493042)))
+        up = rt.construct(3, rt.unary('-', rt.f(0.40824830532073975)), rt.f(0.81649661064147949), rt.unary('-', rt.f(0.40824830532073975)))
+        origin = rt.construct(3, rt.binary_raw('+', rt.binary_raw('+', rt.construct_raw(3, rt.binary('*', size, rt.f(2.5), 1, 'float')), rt.binary_raw('*', rt.binary_raw('*', right, rt.binary('+', rt.swizzle(uv, 'x'), _u_panX, 1, 'float'), 3, 'float'), span, 3, 'float'), 3, 'float'), rt.binary_raw('*', rt.binary_raw('*', up, rt.binary('+', rt.swizzle(uv, 'y'), _u_panY, 1, 'float'), 3, 'float'), span, 3, 'float'), 3, 'float'))
+        nearT = rt.construct(3, rt.binary_raw('-', origin, size, 3, 'float'))
+        enter = rt.component_wise('max', rt.component_wise('max', rt.swizzle(nearT, 'x'), rt.swizzle(nearT, 'y')), rt.swizzle(nearT, 'z'))
+        leave = rt.component_wise('min', rt.component_wise('min', rt.swizzle(origin, 'x'), rt.swizzle(origin, 'y')), rt.swizzle(origin, 'z'))
+        if rt.bool(rt.binary('>=', enter, leave))
+          return
+        end
+        distance = rt.component_wise('max', enter, rt.f(0))
+        normal = rt.construct(3, rt.f(0), rt.f(0), rt.f(1))
+        if rt.bool((rt.bool(rt.binary('>=', rt.swizzle(nearT, 'y'), rt.swizzle(nearT, 'x'))) && rt.bool(rt.binary('>=', rt.swizzle(nearT, 'y'), rt.swizzle(nearT, 'z'))) ? 1 : 0))
+          (begin normal[0] = rt.f32(rt.f(0)); normal[1] = rt.f32(rt.f(1)); normal[2] = rt.f32(rt.f(0)); normal end)
+        else
+          if rt.bool(rt.binary('>=', rt.swizzle(nearT, 'x'), rt.swizzle(nearT, 'z')))
+            (begin normal[0] = rt.f32(rt.f(1)); normal[1] = rt.f32(rt.f(0)); normal[2] = rt.f32(rt.f(0)); normal end)
+          end
+        end
         hit = traceIsosurface__vec3_vec3_float_float.call(origin, rt.construct(3, (rt.unary('-', rt.f(1))), (rt.unary('-', rt.f(1))), (rt.unary('-', rt.f(1)))), distance, leave)
         if rt.bool(rt.binary('<', hit[0], rt.f(0)))
           return
@@ -406,6 +453,45 @@ run_pixel = lambda do |ctx, out|
         g['fragColor'].replace((rt.construct(4, lighting__vec3_vec3_vec3.call(rt.swizzle(sampleAtlasCoords__sampler2D_struct1_bool.call(_u_volumeCache, hit[2], 1), 'rgb'), normal, rt.construct(3, (rt.f(0.57735025882720947)), (rt.f(0.57735025882720947)), (rt.f(0.57735025882720947)))), rt.f(1))).map { |c| rt.f32(c) })
         g['geoOut'].replace((rt.construct(4, rt.binary_raw('+', rt.binary_raw('*', normal, rt.f(0.5), 3, 'float'), rt.f(0.5), 3, 'float'), rt.component_wise('clamp', rt.fdiv(hit[0], rt.binary('*', size, rt.f(4), 1, 'float')), rt.f(0), rt.f(1)))).map { |c| rt.f32(c) })
         return
+      end
+      fitHeight = rt.uint_bits_to_float(rt.i(1070663148))
+      fitWidth = rt.uint_bits_to_float(rt.i(1068827891))
+      margin = rt.uint_bits_to_float(rt.i(1066024305))
+      minZoom = rt.uint_bits_to_float(rt.i(981668463))
+      rightAxis = rt.uint_bits_to_float(rt.i(1060439283))
+      upXZ = rt.uint_bits_to_float(rt.i(3201369580))
+      upY = rt.uint_bits_to_float(rt.i(1062274540))
+      eps = rt.uint_bits_to_float(rt.i(953267991))
+      isoRight = rt.construct(3, rightAxis, rt.f(0), rt.unary('-', rightAxis))
+      isoUp = rt.construct(3, upXZ, upY, upXZ)
+      coord = rt.swizzle(ctx.frag_coord, 'xy')
+      ux = divRound__float_float.call(pin__float.call(rt.binary('-', pin__float.call(rt.binary('+', rt.swizzle(coord, 'x'), rt.swizzle(_u_tileOffset, 'x'), 1, 'float')), pin__float.call(rt.binary('*', rt.swizzle(fullRes, 'x'), rt.f(0.5), 1, 'float')), 1, 'float')), rt.swizzle(fullRes, 'y'))
+      uy = divRound__float_float.call(pin__float.call(rt.binary('-', pin__float.call(rt.binary('+', rt.swizzle(coord, 'y'), rt.swizzle(_u_tileOffset, 'y'), 1, 'float')), pin__float.call(rt.binary('*', rt.swizzle(fullRes, 'y'), rt.f(0.5), 1, 'float')), 1, 'float')), rt.swizzle(fullRes, 'y'))
+      aspect = divRound__float_float.call(rt.swizzle(fullRes, 'x'), rt.swizzle(fullRes, 'y'))
+      baseFit = rt.component_wise('max', fitHeight, divRound__float_float.call(fitWidth, aspect))
+      span = divRound__float_float.call(pin__float.call(rt.binary('*', pin__float.call(rt.binary('*', baseFit, size, 1, 'float')), margin, 1, 'float')), rt.component_wise('max', _u_zoom, minZoom))
+      px = pin__float.call(rt.binary('+', ux, _u_panX, 1, 'float'))
+      py = pin__float.call(rt.binary('+', uy, _u_panY, 1, 'float'))
+      baseOrigin = rt.construct(3, pin__float.call(rt.binary('*', size, rt.f(2.5), 1, 'float')))
+      rightOffset = pin3__vec3.call(rt.construct(3, (((pin3__vec3.call(rt.construct(3, ((isoRight[0]) * (px)), ((isoRight[1]) * (px)), ((isoRight[2]) * (px)))))[0]) * (span)), (((pin3__vec3.call(rt.construct(3, ((isoRight[0]) * (px)), ((isoRight[1]) * (px)), ((isoRight[2]) * (px)))))[1]) * (span)), (((pin3__vec3.call(rt.construct(3, ((isoRight[0]) * (px)), ((isoRight[1]) * (px)), ((isoRight[2]) * (px)))))[2]) * (span))))
+      upOffset = pin3__vec3.call(rt.construct(3, (((pin3__vec3.call(rt.construct(3, ((isoUp[0]) * (py)), ((isoUp[1]) * (py)), ((isoUp[2]) * (py)))))[0]) * (span)), (((pin3__vec3.call(rt.construct(3, ((isoUp[0]) * (py)), ((isoUp[1]) * (py)), ((isoUp[2]) * (py)))))[1]) * (span)), (((pin3__vec3.call(rt.construct(3, ((isoUp[0]) * (py)), ((isoUp[1]) * (py)), ((isoUp[2]) * (py)))))[2]) * (span))))
+      origin = pin3__vec3.call(rt.construct(3, (((pin3__vec3.call(rt.construct(3, ((baseOrigin[0]) + (rightOffset[0])), ((baseOrigin[1]) + (rightOffset[1])), ((baseOrigin[2]) + (rightOffset[2])))))[0]) + (upOffset[0])), (((pin3__vec3.call(rt.construct(3, ((baseOrigin[0]) + (rightOffset[0])), ((baseOrigin[1]) + (rightOffset[1])), ((baseOrigin[2]) + (rightOffset[2])))))[1]) + (upOffset[1])), (((pin3__vec3.call(rt.construct(3, ((baseOrigin[0]) + (rightOffset[0])), ((baseOrigin[1]) + (rightOffset[1])), ((baseOrigin[2]) + (rightOffset[2])))))[2]) + (upOffset[2]))))
+      nearT = pin3__vec3.call(rt.construct(3, ((origin[0]) - ((size))), ((origin[1]) - ((size))), ((origin[2]) - ((size)))))
+      enter = rt.component_wise('max', rt.component_wise('max', rt.swizzle(nearT, 'x'), rt.swizzle(nearT, 'y')), rt.swizzle(nearT, 'z'))
+      leave = rt.component_wise('min', rt.component_wise('min', rt.swizzle(origin, 'x'), rt.swizzle(origin, 'y')), rt.swizzle(origin, 'z'))
+      if rt.bool(rt.binary('>=', enter, leave))
+        return
+      end
+      distance = rt.component_wise('max', enter, rt.f(0))
+      cell = rt.component_wise('clamp', rt.construct(3, rt.construct(3, rt.component_wise('floor', pin3__vec3.call(rt.construct(3, ((origin[0]) - ((pin__float.call(rt.binary('+', distance, eps, 1, 'float'))))), ((origin[1]) - ((pin__float.call(rt.binary('+', distance, eps, 1, 'float'))))), ((origin[2]) - ((pin__float.call(rt.binary('+', distance, eps, 1, 'float'))))))))), 'int'), rt.construct(3, rt.i(0), 'int'), rt.construct(3, rt.binary('-', _u_volumeSize, rt.i(1), 1, 'int'), 'int'))
+      nextT = pin3__vec3.call(rt.construct(3, ((origin[0]) - ((cell[0]))), ((origin[1]) - ((cell[1]))), ((origin[2]) - ((cell[2])))))
+      normal = rt.construct(3, rt.f(0), rt.f(0), rt.f(1))
+      if rt.bool((rt.bool(rt.binary('>=', rt.swizzle(nearT, 'y'), rt.swizzle(nearT, 'x'))) && rt.bool(rt.binary('>=', rt.swizzle(nearT, 'y'), rt.swizzle(nearT, 'z'))) ? 1 : 0))
+        (begin normal[0] = rt.f32(rt.f(0)); normal[1] = rt.f32(rt.f(1)); normal[2] = rt.f32(rt.f(0)); normal end)
+      else
+        if rt.bool(rt.binary('>=', rt.swizzle(nearT, 'x'), rt.swizzle(nearT, 'z')))
+          (begin normal[0] = rt.f32(rt.f(1)); normal[1] = rt.f32(rt.f(0)); normal[2] = rt.f32(rt.f(0)); normal end)
+        end
       end
       crossed = rt.construct(3, 0)
       step = rt.i(0)
@@ -443,7 +529,7 @@ run_pixel = lambda do |ctx, out|
           end
         end
         cell.replace(rt.binary('-', cell, rt.construct(3, crossed, 'int'), 3, 'int'))
-        nextT[0] = rt.f32(rt.binary('+', nextT[0], (crossed[0]), 1, 'float')); nextT[1] = rt.f32(rt.binary('+', nextT[1], (crossed[1]), 1, 'float')); nextT[2] = rt.f32(rt.binary('+', nextT[2], (crossed[2]), 1, 'float'))
+        nextT.replace((pin3__vec3.call(rt.construct(3, ((nextT[0]) + ((crossed[0]))), ((nextT[1]) + ((crossed[1]))), ((nextT[2]) + ((crossed[2])))))).map { |c| rt.f32(c) })
       end
     end
   end
