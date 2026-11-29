@@ -274,6 +274,14 @@ class TestOutputRuntime < Minitest::Test
     assert_pixel_at(result, 0, 0, [0, 0, 0, 1], "base top-left")
   end
 
+  def test_a_null_viewport_dimension_is_rejected_like_the_source
+    pass = { "viewport" => { "x" => nil, "y" => nil, "w" => nil, "h" => 16 } }
+    error = assert_raises(StandardError) do
+      NoisemakerCpu::Renderer._pass_viewport_box(pass, {}, 64, 64, 64, 64)
+    end
+    assert_match(/unsupported canonical texture dimension/, error.message)
+  end
+
   def test_restore_pass_backdrop_clears_a_pass_that_declares_clear_and_otherwise_restores_the_previous_attachment
     previous = NoisemakerCpu::Surface.new(2, 2)
     previous.data.fill(0.5)

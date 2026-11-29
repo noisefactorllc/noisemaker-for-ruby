@@ -413,16 +413,24 @@ module NoisemakerCpu
 
       x = spec["x"].nil? ? 0 : _texture_dimension(spec["x"], :width, params, render_width, render_height, nil, 0)
       y = spec["y"].nil? ? 0 : _texture_dimension(spec["y"], :height, params, render_width, render_height, nil, 0)
-      w = if !spec["w"].nil?
+      w = if spec.key?("w")
+            raise "unsupported canonical texture dimension nil" if spec["w"].nil?
+
             _texture_dimension(spec["w"], :width, params, render_width, render_height)
-          elsif !spec["width"].nil?
+          elsif spec.key?("width")
+            raise "unsupported canonical texture dimension nil" if spec["width"].nil?
+
             _texture_dimension(spec["width"], :width, params, render_width, render_height)
           else
             default_width
           end
-      h = if !spec["h"].nil?
+      h = if spec.key?("h")
+            raise "unsupported canonical texture dimension nil" if spec["h"].nil?
+
             _texture_dimension(spec["h"], :height, params, render_width, render_height)
-          elsif !spec["height"].nil?
+          elsif spec.key?("height")
+            raise "unsupported canonical texture dimension nil" if spec["height"].nil?
+
             _texture_dimension(spec["height"], :height, params, render_width, render_height)
           else
             default_height

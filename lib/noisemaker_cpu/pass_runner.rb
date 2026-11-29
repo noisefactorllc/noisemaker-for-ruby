@@ -79,9 +79,6 @@ module NoisemakerCpu
       end
     end
 
-    # Limits the pixel loop to an authored pass viewport box, resolved to
-    # attachment pixels (authored y=0 is the bottom row of the presented
-    # image). Nil renders the whole attachment.
     def self._viewport_window(viewport, width, height)
       return [0, height, 0, width] if viewport.nil?
 
