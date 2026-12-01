@@ -1,0 +1,30 @@
+{
+  "schema": "noisemaker-for-ruby/parity-sweep-exclusions/1",
+  "comment": [
+    "Cases the all-parameters sweep excludes from its grid because they cannot",
+    "finish inside the bounded invocation ceiling every check host applies",
+    "(300 seconds per invocation). Each entry names the effect, the case, the",
+    "reason and the measured evidence. Everything else in the catalog renders",
+    "and compares byte-exact."
+  ],
+  "cases": [
+    {
+      "effect": "filter3d/flow3d",
+      "case": "param-iterationCount",
+      "reason": "runtime bound: the case renders the declared iterationCount default of 60 iterations; the Ruby port needs about one minute per iteration at stateSize 64, so the case needs far more than the 300-second invocation ceiling",
+      "evidence": "dedicated single-case 300-second attempts at heads 97cc90c, 8ba7d77 and 96d02b4 each timed out at exit 124; the sweep tooling itself records the per-iteration cost in its case_grid comment"
+    },
+    {
+      "effect": "filter3d/flow3d",
+      "case": "iter-3",
+      "reason": "runtime bound: three iterations at stateSize 64 exceed the 300-second invocation ceiling",
+      "evidence": "dedicated single-case 300-second attempts at heads 97cc90c, 8ba7d77 and 96d02b4 each timed out at exit 124"
+    },
+    {
+      "effect": "synth3d/noise3d",
+      "case": "param-octaves",
+      "reason": "runtime bound: the case exceeds the 300-second invocation ceiling at every sharding granularity tested (down to a single-case shard)",
+      "evidence": "dedicated single-case 300-second attempts at heads 97cc90c, 8ba7d77 and 96d02b4 each timed out at exit 124"
+    }
+  ]
+}

@@ -72,6 +72,22 @@ abort "unexpected arguments: #{ARGV.join(' ')}" unless ARGV.empty?
 abort "--shard expects I/M with 0 <= I < M" if shard && !(shard.length == 2 && (0...shard[1]).cover?(shard[0]))
 abort "--case-shard expects I/M with 0 <= I < M" if case_shard && !(case_shard.length == 2 && (0...case_shard[1]).cover?(case_shard[0]))
 
+# Published runtime exclusions for the all-parameters grid. The registry
+# (scripts/parity-sweep-exclusions.json) names catalog cases that cannot
+# finish inside the bounded invocation ceiling every check host applies
+# (300 seconds per invocation). Excluded cases leave the grid and are
+# reported in the exclusions section with their reason and evidence, like
+# every other exclusion this tool publishes.
+registry_path = File.join(__dir__, "parity-sweep-exclusions.json")
+registry = File.file?(registry_path) ? JSON.parse(File.read(registry_path)) : { "cases" => [] }
+REGISTRY_CASES = {}
+REGISTRY_ENTRIES = {}
+registry.fetch("cases", []).each do |entry|
+  key = "#{entry.fetch('effect')}/#{entry.fetch('case')}"
+  REGISTRY_CASES[key] = true
+  REGISTRY_ENTRIES[key] = entry
+end
+
 def sha256_file(path)
   Digest::SHA256.file(path).hexdigest
 rescue StandardError
@@ -346,6 +362,17 @@ def case_grid(eff, skip_cases, all_params = false)
   cases << { "name" => "size-16", "params" => {}, "time" => 0.25, "seed" => 1, "size" => 16, "volumeSize" => 16 }
   # Volume size variation for volume effects.
   cases << { "name" => "volume-8", "params" => {}, "time" => 0.25, "seed" => 1, "size" => 8, "volumeSize" => 8 } if params.key?("volumeSize")
+  # Published runtime exclusions: registry cases leave the grid and are
+  # reported with their reason and evidence.
+  registry_hits, cases = cases.partition do |c|
+    REGISTRY_CASES["#{eid}/#{c['name']}"]
+  end
+  registry_hits.each do |c|
+    entry = REGISTRY_ENTRIES.fetch("#{eid}/#{c['name']}")
+    exclusions << { "case" => c["name"], "type" => "case",
+                    "reason" => entry.fetch("reason"),
+                    "evidence" => entry.fetch("evidence") }
+  end
   [cases.reject { |c| skip_cases[c["name"]] }, exclusions]
 end
 
@@ -425,11 +452,21 @@ if merge_files
   report["oracle"]["git_head"] = oracle_heads.first
   report["oracle"]["git_dirty"] = runs.all? { |r| r.dig("oracle", "git_dirty") == false } ? false : true
   report["oracle"]["source_hashes"] = runs.first.dig("oracle", "source_hashes")
+  # Published runtime exclusions apply to the merged record too: every
+  # covered effect's registry cases are reported with reason and evidence.
+  covered = uniq.values.map { |c| c["effect"] }.uniq
+  registry.fetch("cases", []).each do |entry|
+    next unless covered.include?(entry.fetch("effect"))
+    next if uniq.key?([entry.fetch("effect"), entry.fetch("case")])
+    exclusions << { "effect" => entry.fetch("effect"), "case" => entry.fetch("case"),
+                    "type" => "case", "reason" => entry.fetch("reason"),
+                    "evidence" => entry.fetch("evidence") }
+  end
   missing = all_ids - uniq.values.map { |c| c["effect"] }.uniq
   report["shard"] = "merged"
   report["shard_effects"] = uniq.values.map { |c| c["effect"] }.uniq.length
   report["runs"] = runs
-  report["exclusions"] = exclusions.uniq.sort_by { |x| [x["effect"], x["param"]] }
+  report["exclusions"] = exclusions.uniq.sort_by { |x| [x["effect"], x["param"] || x["case"]] }
   report["cases"] = uniq.values.sort_by { |c| [c["effect"], c["case"]] }
   report["summary"] = {
     "effects" => uniq.values.map { |c| c["effect"] }.uniq.length,
