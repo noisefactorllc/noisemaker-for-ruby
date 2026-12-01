@@ -22,6 +22,7 @@ module NoisemakerCpu
       end
       @configured = false
       @closed = false
+      @backend_lost = false
       @stats = { accepted: 0, dropped: 0, completed: 0, failed: 0 }
     end
 
@@ -35,15 +36,24 @@ module NoisemakerCpu
       destroy_error = destroy_slots
       @configured = false
       raise destroy_error if destroy_error
+      return if @closed
 
+      adapter = @adapter
       begin
         @slots.each_with_index do |record, index|
-          record.adapter_slot = @adapter.create_slot(index, descriptor)
+          adapter_slot = adapter.create_slot(index, descriptor)
+          if @closed
+            adapter.destroy_slot(adapter_slot) unless @backend_lost
+            return
+          end
+          record.adapter_slot = adapter_slot
           record.created = true
         end
       rescue StandardError
-        cleanup_error = destroy_slots
-        report(cleanup_error) if cleanup_error
+        unless @closed
+          cleanup_error = destroy_slots
+          report(cleanup_error) if cleanup_error
+        end
         raise
       end
       @configured = true
@@ -70,11 +80,15 @@ module NoisemakerCpu
       begin
         @adapter.begin(record.adapter_slot, frame, timestamp)
       rescue StandardError => error
+        return false if @closed
+
         release(record)
         @stats[:failed] += 1
         report(error)
         return false
       end
+      return false if @closed || !@configured
+
       @stats[:accepted] += 1
       true
     end
@@ -82,19 +96,26 @@ module NoisemakerCpu
     def poll
       return unless @configured && !@closed
 
+      adapter = @adapter
       @slots.each do |record|
         next unless record.pending
 
         begin
-          ready = @adapter.poll(record.adapter_slot)
+          ready = adapter.poll(record.adapter_slot)
+          return if @closed
+
           next if ready.equal?(false)
           raise TypeError, "Frame export adapter poll must return a boolean" unless ready.equal?(true)
 
-          frame = @adapter.read(record.adapter_slot)
+          frame = adapter.read(record.adapter_slot)
+          return if @closed
+
           timestamp = record.timestamp
           on_frame = record.on_frame
           context = record.context
         rescue StandardError => error
+          return if @closed
+
           release(record)
           @stats[:failed] += 1
           report(error)
@@ -106,9 +127,12 @@ module NoisemakerCpu
           on_frame.call(frame, timestamp, context)
           @stats[:completed] += 1
         rescue StandardError => error
+          return if @closed
+
           @stats[:failed] += 1
           report(error)
         end
+        return if @closed
       end
     end
 
@@ -116,8 +140,9 @@ module NoisemakerCpu
       return if @closed
 
       @closed = true
+      @backend_lost = backend_lost.equal?(true)
       @configured = false
-      destroy_error = backend_lost.equal?(true) ? (abandon_slots; nil) : destroy_slots
+      destroy_error = @backend_lost ? (abandon_slots; nil) : destroy_slots
       @adapter = nil
       raise destroy_error if destroy_error
     end

@@ -700,6 +700,173 @@ class TestOutputRuntime < Minitest::Test
     assert_error(/not usable/) { adapter.poll(premul_slot) }
   end
 
+  def test_frame_export_queue_handles_reentrant_close_during_configure_while_preserving_backend_lost_semantics
+    events = []
+    queue = nil
+    adapter = Object.new
+    adapter.define_singleton_method(:create_slot) do |index, _descriptor|
+      events << [:create, index]
+      queue.close
+      { index: index }
+    end
+    adapter.define_singleton_method(:begin) { |*| }
+    adapter.define_singleton_method(:poll) { |_slot| false }
+    adapter.define_singleton_method(:read) { |_slot| nil }
+    adapter.define_singleton_method(:destroy_slot) { |slot| events << [:destroy, slot[:index]] }
+    queue = NoisemakerCpu::FrameExportQueue.new(adapter, slots: 2)
+    queue.configure({ "width" => 4, "height" => 4 })
+    assert_equal [[:create, 0], [:destroy, 0]], events
+    assert_nil queue.instance_variable_get(:@adapter)
+    refute queue.available?
+
+    lost_events = []
+    lost_queue = nil
+    lost_adapter = Object.new
+    lost_adapter.define_singleton_method(:create_slot) do |index, _descriptor|
+      lost_events << [:create, index]
+      lost_queue.close(backend_lost: true) if index == 1
+      { index: index }
+    end
+    lost_adapter.define_singleton_method(:begin) { |*| }
+    lost_adapter.define_singleton_method(:poll) { |_slot| false }
+    lost_adapter.define_singleton_method(:read) { |_slot| nil }
+    lost_adapter.define_singleton_method(:destroy_slot) { |slot| lost_events << [:destroy, slot[:index]] }
+    lost_queue = NoisemakerCpu::FrameExportQueue.new(lost_adapter, slots: 2)
+    lost_queue.configure({ "width" => 4, "height" => 4 })
+    assert_equal [[:create, 0], [:create, 1]], lost_events
+    assert_nil lost_queue.instance_variable_get(:@adapter)
+    refute lost_queue.available?
+
+    reconf_events = []
+    reconf_queue = nil
+    reconf_adapter = Object.new
+    reconf_adapter.define_singleton_method(:create_slot) do |index, descriptor|
+      reconf_events << [:create, index, descriptor["width"]]
+      { index: index }
+    end
+    reconf_adapter.define_singleton_method(:begin) { |*| }
+    reconf_adapter.define_singleton_method(:poll) { |_slot| false }
+    reconf_adapter.define_singleton_method(:read) { |_slot| nil }
+    reconf_adapter.define_singleton_method(:destroy_slot) do |slot|
+      reconf_events << [:destroy, slot[:index]]
+      reconf_queue.close
+    end
+    reconf_queue = NoisemakerCpu::FrameExportQueue.new(reconf_adapter, slots: 2)
+    reconf_queue.configure({ "width" => 4, "height" => 4 })
+    reconf_queue.configure({ "width" => 8, "height" => 8 })
+    assert_equal [[:create, 0, 4], [:create, 1, 4], [:destroy, 0], [:destroy, 1]], reconf_events
+    assert_nil reconf_queue.instance_variable_get(:@adapter)
+    refute reconf_queue.available?
+  end
+
+  def test_frame_export_queue_handles_reentrant_close_during_enqueue_and_poll
+    errors = []
+    queue = nil
+    adapter = Object.new
+    adapter.define_singleton_method(:create_slot) { |index, _descriptor| { index: index } }
+    adapter.define_singleton_method(:begin) { |*| queue.close }
+    adapter.define_singleton_method(:poll) { |_slot| false }
+    adapter.define_singleton_method(:read) { |_slot| nil }
+    adapter.define_singleton_method(:destroy_slot) { |_slot| }
+    queue = NoisemakerCpu::FrameExportQueue.new(adapter, slots: 2, on_error: ->(error) { errors << error })
+    queue.configure({ "width" => 4, "height" => 4 })
+    refute queue.enqueue("f", 1, ->(*) {})
+    assert_equal({ accepted: 0, dropped: 0, completed: 0, failed: 0 }, queue.stats)
+    assert_empty errors
+
+    throwing_errors = []
+    throwing_queue = nil
+    throwing_adapter = Object.new
+    throwing_adapter.define_singleton_method(:create_slot) { |index, _descriptor| { index: index } }
+    throwing_adapter.define_singleton_method(:begin) do |*|
+      throwing_queue.close
+      raise "begin after close"
+    end
+    throwing_adapter.define_singleton_method(:poll) { |_slot| false }
+    throwing_adapter.define_singleton_method(:read) { |_slot| nil }
+    throwing_adapter.define_singleton_method(:destroy_slot) { |_slot| }
+    throwing_queue = NoisemakerCpu::FrameExportQueue.new(
+      throwing_adapter, slots: 2, on_error: ->(error) { throwing_errors << error }
+    )
+    throwing_queue.configure({ "width" => 4, "height" => 4 })
+    refute throwing_queue.enqueue("f", 2, ->(*) {})
+    assert_equal({ accepted: 0, dropped: 0, completed: 0, failed: 0 }, throwing_queue.stats)
+    assert_empty throwing_errors
+
+    poll_errors = []
+    reads = 0
+    poll_queue = nil
+    poll_adapter = Object.new
+    poll_adapter.define_singleton_method(:create_slot) { |index, _descriptor| { index: index } }
+    poll_adapter.define_singleton_method(:begin) { |*| }
+    poll_adapter.define_singleton_method(:poll) { |_slot| poll_queue.close; true }
+    poll_adapter.define_singleton_method(:read) { |_slot| reads += 1; "frame" }
+    poll_adapter.define_singleton_method(:destroy_slot) { |_slot| }
+    poll_queue = NoisemakerCpu::FrameExportQueue.new(
+      poll_adapter, slots: 2, on_error: ->(error) { poll_errors << error }
+    )
+    poll_queue.configure({ "width" => 4, "height" => 4 })
+    assert poll_queue.enqueue("f", 1, ->(*) {})
+    poll_queue.poll
+    assert_equal 0, reads
+    assert_empty poll_errors
+    assert_equal({ accepted: 1, dropped: 0, completed: 0, failed: 0 }, poll_queue.stats)
+
+    read_errors = []
+    delivered = []
+    read_queue = nil
+    read_adapter = Object.new
+    read_adapter.define_singleton_method(:create_slot) { |index, _descriptor| { index: index } }
+    read_adapter.define_singleton_method(:begin) { |*| }
+    read_adapter.define_singleton_method(:poll) { |_slot| true }
+    read_adapter.define_singleton_method(:read) { |_slot| read_queue.close; "frame" }
+    read_adapter.define_singleton_method(:destroy_slot) { |_slot| }
+    read_queue = NoisemakerCpu::FrameExportQueue.new(
+      read_adapter, slots: 2, on_error: ->(error) { read_errors << error }
+    )
+    read_queue.configure({ "width" => 4, "height" => 4 })
+    assert read_queue.enqueue("f", 1, ->(frame, *) { delivered << frame })
+    read_queue.poll
+    assert_empty delivered
+    assert_empty read_errors
+    assert_equal({ accepted: 1, dropped: 0, completed: 0, failed: 0 }, read_queue.stats)
+
+    cb_adapter = FakeAdapter.new
+    cb_queue = NoisemakerCpu::FrameExportQueue.new(cb_adapter, slots: 2)
+    cb_delivered = []
+    cb_queue.configure({ "width" => 4, "height" => 4 })
+    cb_queue.enqueue("first", 1, ->(frame, *) {
+      cb_delivered << frame
+      cb_queue.close
+    })
+    cb_queue.enqueue("second", 2, ->(frame, *) { cb_delivered << frame })
+    cb_adapter.slots[0][:ready] = true
+    cb_adapter.slots[1][:ready] = true
+    cb_queue.poll
+    assert_equal ["first"], cb_delivered
+    assert_equal({ accepted: 2, dropped: 0, completed: 1, failed: 0 }, cb_queue.stats)
+
+    [false, true].each do |backend_lost|
+      raise_errors = []
+      raise_adapter = FakeAdapter.new
+      raise_queue = nil
+      raise_queue = NoisemakerCpu::FrameExportQueue.new(
+        raise_adapter, slots: 2, on_error: ->(error) { raise_errors << error }
+      )
+      raise_queue.configure({ "width" => 4, "height" => 4 })
+      raise_queue.enqueue("first", 1, ->(*) {
+        raise_queue.close(backend_lost: backend_lost)
+        raise "callback failed after close"
+      })
+      raise_queue.enqueue("second", 2, ->(*) {})
+      raise_adapter.slots[0][:ready] = true
+      raise_adapter.slots[1][:ready] = true
+      raise_queue.poll
+      assert_empty raise_errors
+      assert_equal({ accepted: 2, dropped: 0, completed: 0, failed: 0 }, raise_queue.stats)
+    end
+  end
+
   def test_cpu_renderer_configures_sinks_submits_successes_and_validates_first
     renderer = NoisemakerCpu::CpuRenderer.new
     sink = RecordingSink.new
