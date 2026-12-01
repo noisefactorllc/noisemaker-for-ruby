@@ -25,6 +25,7 @@ module NoisemakerCpu
         raise ArgumentError, "#{id}: unknown parameter #{name.inspect}" unless spec
         begin
           raise ArgumentError, "bind surfaces in the inputs Hash" if spec["type"] == "surface"
+          raise ArgumentError, "expected a string" if spec["type"] == "string" && value.nil?
           result[name] = coerce(spec, value)
         rescue ArgumentError, TypeError => error
           raise ArgumentError, "#{id} parameter #{name.inspect}: #{error.message}"

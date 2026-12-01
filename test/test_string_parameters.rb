@@ -40,7 +40,6 @@ class TestStringParameters < Minitest::Test
       "monospace" => "monospace",
       "cursive" => "cursive",
       "fantasy" => "fantasy",
-      nil => "Nunito",
     }.each do |input, expected|
       normalized = Parameters.normalize(eff, { "font" => input })
       assert_equal expected, normalized["font"], "font=#{input.inspect}"
@@ -54,33 +53,48 @@ class TestStringParameters < Minitest::Test
       "anything.center" => "center",
       "right" => "right",
       "justify.right" => "right",
-      nil => "center",
     }.each do |input, expected|
       normalized = Parameters.normalize(eff, { "justify" => input })
       assert_equal expected, normalized["justify"], "justify=#{input.inspect}"
     end
   end
 
-  def test_preserves_free_form_string_parameters_and_defaults
+  def test_preserves_free_form_string_parameters_and_omitted_defaults
     eff = text_effect
     ["", "Hello World", "font.sansSerif", "font.Nunito", "center.", "bogus"].each do |value|
       assert_equal value, Parameters.normalize(eff, { "text" => value })["text"], "text=#{value.inspect}"
       assert_equal value, Parameters.normalize(eff, { "style" => value })["style"], "style=#{value.inspect}"
     end
-    assert_equal "Hello World", Parameters.normalize(eff, { "text" => nil })["text"]
-    assert_equal "", Parameters.normalize(eff, { "style" => nil })["style"]
+
+    assert_equal({}, Parameters.normalize(eff, {}))
+    {
+      "text" => "Hello World",
+      "style" => "",
+      "font" => "Nunito",
+      "justify" => "center",
+    }.each do |param, expected|
+      assert_equal expected, Parameters.coerce(eff.fetch("params").fetch(param), nil), "omitted #{param}"
+    end
+
+    explicit_defaults = render_text_direct({ "text" => "Hello World", "style" => "", "font" => "Nunito", "justify" => "center" })
+    assert_equal explicit_defaults, render_text_direct({})
+    assert_equal explicit_defaults, render_text_direct(nil)
+    assert_equal render_text_dsl('text: "Hello World", style: "", font: "Nunito", justify: "center"'), render_text_dsl("")
   end
 
   def test_rejects_non_string_values_on_all_string_parameters
     eff = text_effect
     automation = { "type" => "Oscillator", "oscType" => 0, "min" => 0, "max" => 1, "speed" => 1, "offset" => 0, "seed" => 1 }
     %w[text style font justify].each do |param|
-      [123, 1.5, [], {}, true, false, :sansSerif, automation].each do |bad|
+      [nil, 123, 1.5, [], {}, true, false, :sansSerif, automation].each do |bad|
         err = assert_raises(ArgumentError, "#{param}=#{bad.inspect}") do
           Parameters.normalize(eff, { param => bad })
         end
         assert_includes err.message, "filter/text"
         assert_includes err.message, param
+        assert_raises(ArgumentError, "sym #{param}=#{bad.inspect}") do
+          Parameters.normalize(eff, { param.to_sym => bad })
+        end
         assert_raises(ArgumentError, "direct #{param}=#{bad.inspect}") do
           render_text_direct({ "text" => "hi", param => bad })
         end
