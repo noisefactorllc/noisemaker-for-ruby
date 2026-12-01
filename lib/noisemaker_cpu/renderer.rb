@@ -322,9 +322,6 @@ module NoisemakerCpu
         value = if pname == "seed" && !params.key?("seed")
                   _coerce(spec, seed)
                 else
-                  # A parameter the DSL step never supplied keeps its default;
-                  # only a supplied argument (a JSON-cloned let-bound non-finite
-                  # value renders as nil) carries the validator's allowance.
                   _coerce_param(spec, params[pname], time, float32: float32,
                                 allow_non_finite: allow_non_finite && params.key?(pname))
                 end
@@ -1294,9 +1291,6 @@ module NoisemakerCpu
         next step unless step["kind"] == "effect"
 
         step.merge("definition" => meta["effects"].fetch(step["effect_id"]),
-          # The DSL validator allowed non-finite bool/member/palette arguments
-          # through; mark the render-time copy so parameter coercion keeps that
-          # allowance (the direct API keeps rejecting them).
           "allow_non_finite" => true)
       end
       shared_storage = _shared_storage(steps)

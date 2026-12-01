@@ -225,11 +225,6 @@ if [ -n "${NM_CHANGED_FILES:-}" ]; then
   done
   suite_files=$(printf '%s\n' $selected | sort -u)
 fi
-# The slow-file set renders the whole (effect, choice) or non-finite program
-# catalog. It is derived from the FULL changed-path selection before the
-# per-shard file split below, so every shard invocation runs its own fraction
-# (NOISEMAKER_TEST_FILE_SHARD=i/n; union across the shards = the whole file),
-# mirroring the float-choices convention.
 slow_files=""
 for slow in test/test_dsl_float_choices.rb test/test_dsl_nonfinite_params.rb; do
   printf '%s\n' $suite_files | grep -Fxq "$slow" && slow_files="$slow_files $slow"
@@ -294,8 +289,6 @@ while [ "$group" -lt "$shard_n" ]; do
   group=$((group + 1))
 done
 ran_splits=0
-# The slow files above are excluded from the regular groups (they run their
-# own split below) and run in every shard invocation.
 if [ -n "$slow_files" ]; then
     ran_splits=1
     # The float-choices file's render loop is the slowest single unit; it runs

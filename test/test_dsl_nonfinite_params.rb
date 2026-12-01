@@ -165,10 +165,6 @@ class TestDslNonfiniteParams < Minitest::Test
   end
 
   def test_runtime_rendering_handles_non_finite_and_null_member_and_palette_values
-    # Bounded gate: when this file runs as a concurrent file shard
-    # (NOISEMAKER_TEST_FILE_SHARD=i/n), the method renders only the round-robin
-    # slice of the programs; together the shards cover all of them (the same
-    # convention test_dsl_float_choices.rb follows).
     programs = all_programs
     if (shard = ENV["NOISEMAKER_TEST_FILE_SHARD"])
       index, total = shard.split("/").map(&:to_i)

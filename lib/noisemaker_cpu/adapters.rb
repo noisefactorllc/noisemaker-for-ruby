@@ -495,7 +495,6 @@ module NoisemakerCpu
     # ---- filter/palette: cosine palette (full reimplementation) ----
 
     def self._to_int32(x)
-      # JS ToInt32 maps NaN and the infinities to 0; Ruby's Float#to_i raises.
       return 0 if x.is_a?(Float) && !x.finite?
 
       n = x.to_i & 0xFFFFFFFF

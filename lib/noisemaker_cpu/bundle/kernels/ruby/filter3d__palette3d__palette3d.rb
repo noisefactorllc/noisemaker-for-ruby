@@ -108,9 +108,6 @@ run_pixel = lambda do |ctx, out|
       end
     end
     entry = rt.array_index(g['PALETTES'], rt.binary('-', _u_paletteIndex, rt.i(1), 1, 'int'))
-    # The cpu oracle lowers this dynamic table access to per-row branches whose
-    # final branch returns the last table row, so a non-finite index that passes
-    # the bounds guard as NaN renders with that row too.
     entry ||= g['PALETTES'][54]
     mode = rt.construct(1, rt.swizzle(entry[0], 'w'), 'int')
     paletteColor = cosinePalette__float_vec3_vec3_vec3_vec3.call(_t, rt.swizzle(entry[0], 'xyz'), rt.swizzle(entry[1], 'xyz'), rt.swizzle(entry[2], 'xyz'), rt.swizzle(entry[3], 'xyz'))
