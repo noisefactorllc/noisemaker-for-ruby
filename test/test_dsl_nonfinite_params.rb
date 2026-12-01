@@ -12,6 +12,14 @@ require "minitest/autorun"
 require_relative "../lib/noisemaker_cpu/dsl"
 require_relative "../lib/noisemaker_cpu/renderer"
 
+# GAP-097. The pinned reference compiler (noisemaker, as recorded in the issue
+# 74 evidence: REF ridges=true / channel=Infinity / channel=null / index=Infinity
+# lines) evaluates a bool parameter from a Number argument with `value !== 0`,
+# passes a direct non-finite Number through member/palette validation, and
+# resolves a `let`-bound non-finite Number to its JSON-serialized form (null,
+# with -0 becoming 0). The port matched float/int handling this way and must
+# not raise DslError on these arguments either.
+
 D = NoisemakerCpu::DSL
 
 class TestDslNonfiniteParams < Minitest::Test
