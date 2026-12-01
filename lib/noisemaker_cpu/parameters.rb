@@ -102,6 +102,18 @@ module NoisemakerCpu
           raise ArgumentError, "expected #{lengths.join(' or ')} numeric components"
         end
         value.map { |component| number(component) }
+      when "string"
+        raise ArgumentError, "expected a string" unless value.is_a?(String)
+        if spec["choices"].is_a?(Hash)
+          options = spec["choices"].compact
+          key = value.include?(".") ? value.split(".", -1).last : value
+          if options.key?(key)
+            value = options[key]
+          elsif !options.value?(value)
+            raise ArgumentError, "expected one of: #{options.keys.join(', ')}"
+          end
+        end
+        value
       else
         value
       end
