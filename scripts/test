@@ -225,6 +225,15 @@ if [ -n "${NM_CHANGED_FILES:-}" ]; then
   done
   suite_files=$(printf '%s\n' $selected | sort -u)
 fi
+# The slow-file set renders the whole (effect, choice) or non-finite program
+# catalog. It is derived from the FULL changed-path selection before the
+# per-shard file split below, so every shard invocation runs its own fraction
+# (NOISEMAKER_TEST_FILE_SHARD=i/n; union across the shards = the whole file),
+# mirroring the float-choices convention.
+slow_files=""
+for slow in test/test_dsl_float_choices.rb test/test_dsl_nonfinite_params.rb; do
+  printf '%s\n' $suite_files | grep -Fxq "$slow" && slow_files="$slow_files $slow"
+done
 # Changed-path shard split: when NM_SHARD_INDEX/NM_SHARD_COUNT
 # are set on top of the changed-path selection, this invocation runs only the
 # selection's shard NM_SHARD_INDEX (from 0); together the shards cover every
@@ -266,7 +275,7 @@ if [ "$shard_n" -lt 1 ]; then shard_n=1; fi
 if [ "$shard_n" -gt 6 ]; then shard_n=6; fi
 shard_dir=$(mktemp -d "${TMPDIR:-/tmp}/noisemaker-suite-shards.XXXXXX")
 index=0
-for file in $(printf '%s\n' $suite_files | grep -v '^test/test_dsl_float_choices.rb$' || true); do
+for file in $(printf '%s\n' $suite_files | grep -vE '^test/(test_dsl_float_choices|test_dsl_nonfinite_params)\.rb$' || true); do
   printf '%s\n' "$file" >> "$shard_dir/group.$((index % shard_n)).list"
   index=$((index + 1))
 done
@@ -285,9 +294,9 @@ while [ "$group" -lt "$shard_n" ]; do
   group=$((group + 1))
 done
 ran_splits=0
-# suite_files is newline-separated, so a space-delimited case pattern would
-# never match an entry among several files; grep the exact relative path.
-if printf '%s\n' $suite_files | grep -q '^test/test_dsl_float_choices.rb$'; then
+# The slow files above are excluded from the regular groups (they run their
+# own split below) and run in every shard invocation.
+if [ -n "$slow_files" ]; then
     ran_splits=1
     # The float-choices file's render loop is the slowest single unit; it runs
     # as concurrent file shards of its own (same cases; each shard covers a
@@ -307,7 +316,8 @@ if printf '%s\n' $suite_files | grep -q '^test/test_dsl_float_choices.rb$'; then
       (
         set +e
         NOISEMAKER_TEST_FILE_SHARD="$split_i/$split_n" "$RUBY_BIN" --yjit -Ilib -Itest \
-          test/test_dsl_float_choices.rb >"$shard_dir/log.split.$split_i" 2>&1
+          -e 'ARGV.each { |f| require File.expand_path(f) }' \
+          $slow_files >"$shard_dir/log.split.$split_i" 2>&1
         echo $? >"$shard_dir/rc.split.$split_i"
       ) &
       split_i=$((split_i + 1))
@@ -338,7 +348,7 @@ if [ "$sharded_selection" -eq 1 ]; then
 fi
 while [ "$ran_splits" -eq 1 ] && [ "$split_i" -le "$split_end" ]; do
   if [ ! -f "$shard_dir/rc.split.$split_i" ]; then
-    echo "scripts/test: float-choices split $split_i did not run" >&2
+    echo "scripts/test: slow-file split $split_i did not run" >&2
     suite_ok=0
   elif [ "$(cat "$shard_dir/rc.split.$split_i" 2>/dev/null)" != "0" ]; then
     cat "$shard_dir/log.split.$split_i" >&2

@@ -14,7 +14,7 @@ module NoisemakerCpu
       Transpiler::SharedEnums::SHARED_ENUMS[enum] || {}
     end
 
-    def self.normalize(effect, params, float32 = true)
+    def self.normalize(effect, params, float32 = true, allow_non_finite: false)
       raise ArgumentError, "parameters must be a Hash" unless params.is_a?(Hash)
 
       id = "#{effect['namespace']}/#{effect['func']}"
@@ -25,7 +25,7 @@ module NoisemakerCpu
         raise ArgumentError, "#{id}: unknown parameter #{name.inspect}" unless spec
         begin
           raise ArgumentError, "bind surfaces in the inputs Hash" if spec["type"] == "surface"
-          result[name] = coerce(spec, value, float32)
+          result[name] = coerce(spec, value, float32, allow_non_finite: allow_non_finite)
         rescue ArgumentError, TypeError => error
           raise ArgumentError, "#{id} parameter #{name.inspect}: #{error.message}"
         end
@@ -43,9 +43,14 @@ module NoisemakerCpu
       rounded
     end
 
-    def self.coerce(spec, value, float32 = true)
-      value = spec["default"] if value.nil?
+    def self.coerce(spec, value, float32 = true, allow_non_finite: false)
       type = spec["type"]
+      # The DSL validator passes a JSON-cloned null let-bound argument through
+      # bool (upstream's `value !== 0` coercion) and enum validation. On every
+      # other type the oracle validator rejects that null, so the value must
+      # not fall back to the default here.
+      return value if value.nil? && allow_non_finite && %w[bool boolean member palette].include?(type)
+      value = spec["default"] if value.nil? && !allow_non_finite
       # An `osc(...)` automation value (numeric params only, matching the
       # upstream uniformSpecs contract) is kept as-is here and resolved to a
       # concrete number per render in Renderer (see Automation). Other types
@@ -67,6 +72,9 @@ module NoisemakerCpu
           end
           value = options[key]
         end
+        # The oracle validator rejects a JSON-cloned null on float parameters
+        # instead of substituting the default.
+        raise ArgumentError, "expected a finite number" if value.nil? && allow_non_finite
         number(value.nil? ? 0 : value, float32: float32)
       when "int", "enum", "member", "palette"
         options = choices(spec)
@@ -75,6 +83,11 @@ module NoisemakerCpu
           return options[key] if options.key?(key)
           value = Integer(value.to_s, 10)
         end
+        # The DSL validator passes a non-finite Number argument through enum
+        # validation (member/palette/enum only: the oracle's int case keeps
+        # requiring an integer, and its null was already rejected above). The
+        # direct API keeps integer-only validation when the option is unset.
+        return value if allow_non_finite && type != "int" && value.is_a?(Float) && !value.finite?
         unless value.is_a?(Integer) || (value.is_a?(Float) && value.finite? && value == value.to_i)
           raise ArgumentError, "expected an integer or one of: #{options.keys.join(', ')}"
         end
@@ -87,6 +100,10 @@ module NoisemakerCpu
         end
         value
       when "bool", "boolean"
+        # The DSL validator passes a non-finite Number (or a JSON-cloned null)
+        # bool argument through upstream's `value !== 0` coercion; the direct
+        # API keeps boolean-only validation when the option is unset.
+        return value != 0 ? 1 : 0 if allow_non_finite && (value.is_a?(Numeric) || value.nil?)
         return 1 if value == true || value == 1 || value.to_s.strip.match?(/\A(?:1|true|yes|on)\z/i)
         return 0 if value == false || value == 0 || value.to_s.strip.match?(/\A(?:0|false|no|off)\z/i)
         raise ArgumentError, "expected true/false, 1/0, yes/no or on/off"

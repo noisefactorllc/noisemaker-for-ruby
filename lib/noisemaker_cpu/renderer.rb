@@ -91,7 +91,7 @@ module NoisemakerCpu
       }
     end
 
-    def self._inherit_volume_size(eff, params, bundle)
+    def self._inherit_volume_size(eff, params, bundle, allow_non_finite: false)
       volume = bundle["volume"]
       domain = eff["domain"] || "image"
       return params if volume.nil? || !(eff["params"] || {}).key?("volumeSize")
@@ -102,7 +102,7 @@ module NoisemakerCpu
         raise "#{eff['namespace']}/#{eff['func']} input volume atlas expected #{size}x#{size**2}, " \
               "received #{volume.width}x#{volume.height}"
       end
-      Parameters.normalize(eff, params).merge("volumeSize" => size)
+      Parameters.normalize(eff, params, allow_non_finite: allow_non_finite).merge("volumeSize" => size)
     end
 
     def self._bundle_output(name, inherited, resources, group)
@@ -222,8 +222,8 @@ module NoisemakerCpu
     # rounded int selector stays an exact Integer (upstream rounds, and the
     # selector contract bypasses the choices re-validation a literal would
     # get, matching the reference engine).
-    def self._coerce_param(spec, value, time, float32: true)
-      return Parameters.coerce(spec, value, float32) unless Automation.automation_value?(value)
+    def self._coerce_param(spec, value, time, float32: true, allow_non_finite: false)
+      return Parameters.coerce(spec, value, float32, allow_non_finite: allow_non_finite) unless Automation.automation_value?(value)
 
       resolved = Automation.resolve_automation_uniform(value, time, _automation_param_spec(spec))
       resolved.is_a?(Float) ? Parameters.number(resolved, float32: float32) : resolved
@@ -299,11 +299,11 @@ module NoisemakerCpu
       inputs["inputTex"] if spec["default"] == "inputTex"
     end
 
-    def self._normalize_iteration_params(eff, params, inputs, seed, time: 0.0)
+    def self._normalize_iteration_params(eff, params, inputs, seed, time: 0.0, allow_non_finite: false)
       # The remap CPU adapter reads semantic bindings at authored precision.
       # Its separately packed GPU uniform block still rounds each slot to f32.
       float32 = !(eff["namespace"] == "synth" && eff["func"] == "remap")
-      params = Parameters.normalize(eff, params, float32)
+      params = Parameters.normalize(eff, params, float32, allow_non_finite: allow_non_finite)
       normalized = {}
       effect_uniforms = {}
       surface_params = {}
@@ -322,7 +322,11 @@ module NoisemakerCpu
         value = if pname == "seed" && !params.key?("seed")
                   _coerce(spec, seed)
                 else
-                  _coerce_param(spec, params[pname], time, float32: float32)
+                  # A parameter the DSL step never supplied keeps its default;
+                  # only a supplied argument (a JSON-cloned let-bound non-finite
+                  # value renders as nil) carries the validator's allowance.
+                  _coerce_param(spec, params[pname], time, float32: float32,
+                                allow_non_finite: allow_non_finite && params.key?(pname))
                 end
         normalized[pname] = value
         effect_uniforms[spec["define"] || spec["uniform"] || pname] = value
@@ -534,9 +538,11 @@ module NoisemakerCpu
 
     def self._initialize_iteration_state(eff, params, inputs, seed, width, height, owner_state_size: nil,
       time: 0.0, step: nil, external_inputs: {}, shared_storage: {}, iterated: true)
-      params = _inherit_volume_size(eff, params, _input_bundle(inputs))
+      allow_non_finite = step.is_a?(Hash) && step["allow_non_finite"] == true
+      params = _inherit_volume_size(eff, params, _input_bundle(inputs), allow_non_finite: allow_non_finite)
       normalized, effect_uniforms, surface_params = _normalize_iteration_params(eff, params, inputs, seed,
-                                                                                time: time)
+                                                                                time: time,
+                                                                                allow_non_finite: allow_non_finite)
       inherited_state_size = _inherited_state_size(eff, owner_state_size)
       unless inherited_state_size.nil?
         normalized["stateSize"] = inherited_state_size
@@ -611,8 +617,10 @@ module NoisemakerCpu
       return nil if raw.nil? || !raw.any? { |_name, value| Automation.automation_value?(value) }
 
       eff = state["effect"]
-      params = _inherit_volume_size(eff, raw, input_bundle)
-      normalized, effect_uniforms, = _normalize_iteration_params(eff, params, state["inputs"], seed, time: time)
+      allow_non_finite = state.dig("step", "allow_non_finite") == true
+      params = _inherit_volume_size(eff, raw, input_bundle, allow_non_finite: allow_non_finite)
+      normalized, effect_uniforms, = _normalize_iteration_params(eff, params, state["inputs"], seed, time: time,
+                                                                allow_non_finite: allow_non_finite)
       owner = state["owner_state_size"]
       inherited_state_size = _inherited_state_size(eff, owner)
       unless inherited_state_size.nil?
@@ -634,7 +642,8 @@ module NoisemakerCpu
           owner_params = if owner["effect_id"] == id
                            state["params"]
                          else
-                           _normalize_iteration_params(owner["definition"], owner["params"], {}, seed, time: time).first
+                           _normalize_iteration_params(owner["definition"], owner["params"], {}, seed,
+                             time: time, allow_non_finite: owner["allow_non_finite"] == true).first
                          end
           binding.surface = _destination(owner["definition"], name, owner_params, width, height, resources: resources)
         end
@@ -1200,7 +1209,8 @@ module NoisemakerCpu
           # The compiler keeps preset names such as x64. Joining textures and
           # uniforms consume the same numeric stateSize as the emitter.
           owner_params, = _normalize_iteration_params(owner_state_step["definition"],
-            owner_state_step["params"], {}, seed, time: time)
+            owner_state_step["params"], {}, seed, time: time,
+            allow_non_finite: owner_state_step["allow_non_finite"] == true)
           owner_size = owner_params["stateSize"]
         end
       end
@@ -1283,7 +1293,11 @@ module NoisemakerCpu
       steps = chain["steps"].map do |step|
         next step unless step["kind"] == "effect"
 
-        step.merge("definition" => meta["effects"].fetch(step["effect_id"]))
+        step.merge("definition" => meta["effects"].fetch(step["effect_id"]),
+          # The DSL validator allowed non-finite bool/member/palette arguments
+          # through; mark the render-time copy so parameter coercion keeps that
+          # allowance (the direct API keeps rejecting them).
+          "allow_non_finite" => true)
       end
       shared_storage = _shared_storage(steps)
       NoisemakerCpu::Iteration.compute_groups(steps).each do |group|

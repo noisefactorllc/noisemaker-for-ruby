@@ -1039,6 +1039,30 @@ module NoisemakerCpu
       resolved.is_a?(HexColor) ? resolved : value
     end
 
+    # A let-bound non-finite Number argument resolves to the JSON clone (upstream
+    # substitutes a `let` value through its serialized form): null for
+    # Infinity/-Infinity/NaN and 0 for -0. A directly written literal keeps its
+    # own value.
+    def self._json_clone_number(value)
+      return nil unless value.finite?
+      return 0 if value.zero? && 1.0 / value < 0
+
+      value
+    end
+
+    def self._resolve_arg_value(node, bindings, value)
+      return value unless value.is_a?(Numeric)
+
+      negative_zero = value.zero? && 1.0 / value < 0
+      return value if value.finite? && !negative_zero
+      return value unless node.is_a?(Hash) && node["kind"] == "identifier"
+
+      binding = bindings[node["name"]]
+      return value unless binding && binding["kind"] == "value"
+
+      _json_clone_number(value)
+    end
+
     def self._resolve_args(args, bindings, call = nil, spec = nil)
       args.map.with_index do |arg, index|
         expr = _bound_expression(arg["value"], bindings)
@@ -1047,7 +1071,7 @@ module NoisemakerCpu
           name = spec.dig("paramAliases", arg["name"]) || arg["name"] || spec["paramOrder"][index]
           _throw("Chain for argument '#{name}' in #{call['name']}() may contain only effect calls", expr["loc"], "S001")
         end
-        arg.merge("value" => _evaluate_value(arg["value"], bindings))
+        arg.merge("value" => _resolve_arg_value(arg["value"], bindings, _evaluate_value(arg["value"], bindings)))
       end
     end
 

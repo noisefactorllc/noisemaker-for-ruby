@@ -1370,6 +1370,11 @@ module NoisemakerCpu
       # would silently compare identity/contents oddly -- fail loudly
       # instead.
       raise "scalar relational '#{op}' applied to a vector" if _is_vec(a) || _is_vec(b)
+      # JS relational operators convert null to 0 (Number(null)); a nil
+      # uniform only reaches one through a let-bound non-finite argument the
+      # DSL validator passed through.
+      a = 0 if a.nil?
+      b = 0 if b.nil?
       return a < b ? 1 : 0 if op == "<"
       return a > b ? 1 : 0 if op == ">"
       return a <= b ? 1 : 0 if op == "<="
