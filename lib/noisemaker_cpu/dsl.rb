@@ -33,15 +33,14 @@
 # Perl port, which this file translates 1:1:
 # - Python's _is_number excludes bool. Perl has no bool type (true/false lex
 #   to the integers 1/0), so 1/0 pass as numbers -- e.g. vec2(true, 1)
-#   compiles here where Python raises. This port deliberately reproduces
-#   that Perl quirk rather than using Ruby's native true/false, so true/false
-#   DSL literals lower to the Integers 1/0 here too (see parse_value_primary).
+#   compiles here where Python raises. This port reproduces that quirk in
+#   the evaluator (see _evaluate_value); the parser keeps DSL booleans
+#   native, so parse-time arithmetic rejects them as non-number operands.
 # - Numeric-looking DSL string literals ("1") pass the numeric check the
 #   same way Perl's Scalar::Util::looks_like_number does (see
-#   NUMBER_STRING_RE / _to_number below), including for arithmetic: Ruby has
-#   no implicit string-to-number coercion on `+`/`-`/`*`, so binary/unary
-#   arithmetic explicitly numifies through _to_number where Perl's operators
-#   would do so implicitly.
+#   NUMBER_STRING_RE / _to_number below): e.g. vec2("1", 2) compiles here.
+#   The parser's own parse-time arithmetic does not numify; like upstream's
+#   parser, it rejects any non-number operand with "Expected number".
 
 require "set"
 
@@ -666,8 +665,8 @@ module NoisemakerCpu
           return token["value"]
         end
         if token["lexeme"] == "true" || token["lexeme"] == "false"
-          # Perl has no bool type; true/false lower to Integer 1/0 (see the
-          # module-level deviation note at the top of this file).
+          # Booleans stay native here; the evaluator lowers them to 1/0 (see
+          # the module-level deviation note at the top of this file).
           @current += 1
           return token["lexeme"] == "true"
         end
