@@ -113,21 +113,15 @@ class TestDslLetOrder < Minitest::Test
     assert_match(/Variable used before assignment: 'x'/, message)
   end
 
-  REJECTED_ARITHMETIC_BODIES = [
+  ARITHMETIC_REFUSAL_BODIES = [
     "let n = 2\nnoise(scaleX: n + 1).write(o0)",
     "let n = 2\nlet m = n + 1\nnoise(scaleX: m).write(o0)",
     "let n = 2\nnoise(scaleX: 1 + n).write(o0)",
     "let n = 2\nnoise(scaleX: -n).write(o0)",
+    "noise(scaleX: true + 1).write(o0)",
   ].freeze
 
-  # Port note: the JS test's fifth rejected body is `noise(scaleX: true + 1)`.
-  # This port's boolean quirk (see the module header of
-  # lib/noisemaker_cpu/dsl.rb) lowers DSL true/false to the Integers 1/0, so
-  # that body compiles to scaleX 2 here where the JS parser raises
-  # "Expected number"; the authority test below keeps the case.
-  BOOLEAN_QUIRK_BODY = "noise(scaleX: true + 1).write(o0)".freeze
-
-  ACCEPTED_ARITHMETIC_CASES = [
+  ARITHMETIC_ACCEPTED_CASES = [
     ["noise(scaleX: 2 + 1).write(o0)", 3],
     ["let m = 2 * 3 - 1\nnoise(scaleX: m).write(o0)", 5],
     ["let n = 2\nnoise(scaleX: +n).write(o0)", 2],
@@ -138,17 +132,12 @@ class TestDslLetOrder < Minitest::Test
   end
 
   def test_arithmetic_refuses_let_names_and_non_numeric_operands_while_literal_arithmetic_compiles
-    REJECTED_ARITHMETIC_BODIES.each do |body|
+    ARITHMETIC_REFUSAL_BODIES.each do |body|
       error = assert_raises(D::Error) { D.compile_dsl(wrap_arithmetic_body(body), EFFECTS) }
       assert_match(/Expected number/, error.message, body)
     end
 
-    # The boolean-quirk body (see the Port note above): this port compiles it
-    # to scaleX 2 where the JS parser raises "Expected number".
-    quirk = compile(wrap_arithmetic_body(BOOLEAN_QUIRK_BODY))["chains"][0]["steps"][0]["params"]["scaleX"]
-    assert_equal 2, quirk, BOOLEAN_QUIRK_BODY
-
-    ACCEPTED_ARITHMETIC_CASES.each do |body, expected|
+    ARITHMETIC_ACCEPTED_CASES.each do |body, expected|
       source = "search synth\n#{body}\nrender(o0)"
       assert_equal expected, compile(source)["chains"][0]["steps"][0]["params"]["scaleX"], body
     end
@@ -162,8 +151,7 @@ class TestDslLetOrder < Minitest::Test
     skip "the JavaScript oracle checkout is unavailable" unless File.file?(reference_compiler)
     skip "node is unavailable" unless system("node", "--version", out: File::NULL, err: File::NULL)
 
-    rejected_bodies = REJECTED_ARITHMETIC_BODIES + [BOOLEAN_QUIRK_BODY]
-    sources = (rejected_bodies + ACCEPTED_ARITHMETIC_CASES.map(&:first)).map do |body|
+    sources = (ARITHMETIC_REFUSAL_BODIES + ARITHMETIC_ACCEPTED_CASES.map(&:first)).map do |body|
       wrap_arithmetic_body(body)
     end
 
@@ -189,22 +177,15 @@ class TestDslLetOrder < Minitest::Test
     outcomes = JSON.parse(out)
     assert_equal sources.length, outcomes.length
 
-    rejected_bodies.zip(outcomes[0, rejected_bodies.length]).each do |body, (accepted, errors, _value)|
+    ARITHMETIC_REFUSAL_BODIES.zip(outcomes[0, ARITHMETIC_REFUSAL_BODIES.length]).each do |body, (accepted, errors, _value)|
       assert_equal false, accepted, "authority should reject:\n#{body}"
       assert errors.any? { |message| message.include?("Expected number") },
              "authority errors for:\n#{body}\ngot: #{errors.join('; ')}"
-      # The boolean-quirk body raises "Expected number" in the JS parser but
-      # compiles here (see the Port note above); assert that outcome instead.
-      if body == BOOLEAN_QUIRK_BODY
-        quirk = D.compile_dsl(wrap_arithmetic_body(body), EFFECTS)["chains"][0]["steps"][0]["params"]["scaleX"]
-        assert_equal 2, quirk, body
-        next
-      end
       error = assert_raises(D::Error) { D.compile_dsl(wrap_arithmetic_body(body), EFFECTS) }
       assert_match(/Expected number/, error.message, body)
     end
 
-    ACCEPTED_ARITHMETIC_CASES.zip(outcomes[rejected_bodies.length..]).each do |(body, expected), (accepted, errors, ref_value)|
+    ARITHMETIC_ACCEPTED_CASES.zip(outcomes[ARITHMETIC_REFUSAL_BODIES.length..]).each do |(body, expected), (accepted, errors, ref_value)|
       assert_equal true, accepted, "authority should accept:\n#{body}\nerrors: #{errors.join('; ')}"
       port_value = D.compile_dsl(wrap_arithmetic_body(body), EFFECTS)["chains"][0]["steps"][0]["params"]["scaleX"]
       assert_equal expected, port_value, body

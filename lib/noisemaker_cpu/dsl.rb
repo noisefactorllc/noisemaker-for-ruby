@@ -34,14 +34,17 @@
 # - Python's _is_number excludes bool. Perl has no bool type (true/false lex
 #   to the integers 1/0), so 1/0 pass as numbers -- e.g. vec2(true, 1)
 #   compiles here where Python raises. This port deliberately reproduces
-#   that Perl quirk rather than using Ruby's native true/false, so true/false
-#   DSL literals lower to the Integers 1/0 here too (see parse_value_primary).
+#   that Perl quirk rather than using Ruby's native true/false: the parser
+#   keeps booleans native (so parse-time arithmetic rejects them) and the
+#   evaluator lowers them to the Integers 1/0 (see _evaluate_value).
 # - Numeric-looking DSL string literals ("1") pass the numeric check the
 #   same way Perl's Scalar::Util::looks_like_number does (see
-#   NUMBER_STRING_RE / _to_number below), including for arithmetic: Ruby has
-#   no implicit string-to-number coercion on `+`/`-`/`*`, so binary/unary
-#   arithmetic explicitly numifies through _to_number where Perl's operators
-#   would do so implicitly.
+#   NUMBER_STRING_RE / _to_number below): e.g. vec2("1", 2) compiles here.
+#   Ruby has no implicit string-to-number coercion on `+`/`-`/`*`, so the
+#   evaluator's binary/unary arithmetic explicitly numifies through
+#   _to_number where Perl's operators would do so implicitly; the parser's
+#   own parse-time arithmetic does not numify and rejects any non-number
+#   operand, as upstream's parser does.
 
 require "set"
 
@@ -614,7 +617,7 @@ module NoisemakerCpu
       # Upstream's parser evaluates arithmetic at parse time and requires
       # numeric operands (toNumber in shaders/src/lang/parser.js).
       def to_number(node, loc)
-        return DSL._to_number(node) if DSL._is_number(node)
+        return node if node.is_a?(Numeric)
 
         DSL._throw("Expected number", node.is_a?(Hash) && node["loc"] ? node["loc"] : loc)
       end
@@ -666,10 +669,11 @@ module NoisemakerCpu
           return token["value"]
         end
         if token["lexeme"] == "true" || token["lexeme"] == "false"
-          # Perl has no bool type; true/false lower to Integer 1/0 (see the
+          # Booleans stay native here, so parse-time arithmetic rejects them
+          # as operands; the evaluator lowers them to 1/0 (see the
           # module-level deviation note at the top of this file).
           @current += 1
-          return token["lexeme"] == "true" ? 1 : 0
+          return token["lexeme"] == "true"
         end
         if token["type"] == "color"
           @current += 1
@@ -938,6 +942,10 @@ module NoisemakerCpu
     # cyclic let set (`let a = b`, `let b = a`) fails instead of looping forever,
     # as upstream's validator substitution detects the same cycle.
     def self._evaluate_value(value, bindings, osc_depth = 0, resolving = [])
+      # A parsed boolean lowers to 1/0 here (the module header's Perl
+      # deviation); the parser's arithmetic already rejected it as an operand.
+      return 1 if value == true
+      return 0 if value == false
       # JS's Array branch recurses without the depth argument (mirrored).
       return value.map { |item| _evaluate_value(item, bindings, osc_depth, resolving) } if value.is_a?(Array)
       return value unless value.is_a?(Hash)
