@@ -1106,6 +1106,83 @@ module NoisemakerCpu
       merged
     end
 
+    def self._call_args_by_slot(args)
+      positional = []
+      named = {}
+      args.each do |arg|
+        if arg["name"].nil?
+          positional << arg
+        else
+          named[arg["name"]] = arg
+        end
+      end
+      [positional, named]
+    end
+
+    def self._add_unique_ref(refs, ref)
+      refs << ref unless refs.any? { |item| item["name"] == ref["name"] }
+    end
+
+    # Tracks the unbound identifiers that survive declaration-time substitution,
+    # mirroring upstream validator.js substitute(clone(v.expr), [v.name]) so
+    # partial and call lets refuse direct and indirect cycles at declaration
+    # time.
+    def self._collect_unbound_refs(node, bindings, resolving, options, out = [])
+      return out unless node.is_a?(Hash)
+
+      case node["kind"]
+      when "identifier"
+        name = node["name"]
+        if resolving.include?(name)
+          if options[:throw_on_cycle]
+            cycle = resolving[resolving.index(name)..] + [name]
+            _throw("Automation cycle detected: #{cycle.join(' -> ')}", node["loc"], "S001")
+          end
+          return out
+        end
+        bound = bindings[name]
+        if bound
+          next_resolving = resolving + [name]
+          (bound["unboundRefs"] || []).each do |ref|
+            _collect_unbound_refs({ "kind" => "identifier", "name" => ref["name"], "loc" => ref["loc"] },
+                                  bindings, next_resolving, options, out)
+          end
+        else
+          _add_unique_ref(out, { "name" => name, "loc" => node["loc"] })
+        end
+      when "Call"
+        positional, named = _call_args_by_slot(node["args"])
+        positional.each { |arg| _collect_unbound_refs(arg["value"], bindings, resolving, options, out) }
+        named.each_value { |arg| _collect_unbound_refs(arg["value"], bindings, resolving, options, out) }
+      when "Chain"
+        node["calls"].each { |entry| _collect_unbound_refs(entry, bindings, resolving, options, out) }
+      when "vector"
+        node["values"].each { |item| _collect_unbound_refs(item, bindings, resolving, options, out) }
+      when "unary"
+        _collect_unbound_refs(node["argument"], bindings, resolving, options, out)
+      when "binary"
+        _collect_unbound_refs(node["left"], bindings, resolving, options, out)
+        _collect_unbound_refs(node["right"], bindings, resolving, options, out)
+      end
+      out
+    end
+
+    def self._resolve_ref_group(group, bindings, resolving, options)
+      out = []
+      group.each do |ref|
+        _collect_unbound_refs({ "kind" => "identifier", "name" => ref["name"], "loc" => ref["loc"] },
+                              bindings, resolving, options, out)
+      end
+      out
+    end
+
+    def self._flatten_partial_refs(partial_args)
+      refs = []
+      partial_args["positional"].each { |group| group.each { |ref| _add_unique_ref(refs, ref) } }
+      partial_args["named"].each_value { |group| group.each { |ref| _add_unique_ref(refs, ref) } }
+      refs
+    end
+
     def self._resolve_effect(func, search, effects)
       search.each do |namespace|
         effect_id = "#{namespace}/#{func}"
@@ -1425,16 +1502,42 @@ module NoisemakerCpu
       declare_binding = lambda do |binding|
         value = binding["value"]
         if value.is_a?(Hash) && value["kind"] == "Call" && !VALUE_CALLS.include?(value["name"])
+          positional, named = _call_args_by_slot(value["args"])
+          resolving = [binding["name"]]
+          options = { throw_on_cycle: true }
+          own_positional = positional.map { |arg| _collect_unbound_refs(arg["value"], bindings, resolving, options) }
+          own_named = named.transform_values { |arg| _collect_unbound_refs(arg["value"], bindings, resolving, options) }
+          # Other partial arguments keep their existing use-site resolution.
           call = _capture_hex_colors(value, bindings)
           previous = bindings[call["name"]]
+          partial_args = { "positional" => own_positional, "named" => own_named }
           if previous && previous["kind"] == "partial"
             call = _merge_partial(previous["call"], call)
+            partial_args = {
+              "positional" => previous["partialArgs"]["positional"] + own_positional,
+              "named" => previous["partialArgs"]["named"].merge(own_named),
+            }
           elsif previous && previous["kind"] == "alias"
             call = call.merge("name" => previous["name"])
           end
-          bindings[binding["name"]] = { "kind" => "partial", "call" => call }
+          bindings[binding["name"]] = {
+            "kind" => "partial", "call" => call, "partialArgs" => partial_args,
+            "unboundRefs" => _flatten_partial_refs(partial_args),
+          }
         elsif (alias_result = _alias_binding(value, bindings))
-          bindings[binding["name"]] = alias_result
+          if alias_result["kind"] == "partial"
+            resolving = [binding["name"], value["name"]]
+            options = { throw_on_cycle: true }
+            partial_args = {
+              "positional" => alias_result["partialArgs"]["positional"].map { |group| _resolve_ref_group(group, bindings, resolving, options) },
+              "named" => alias_result["partialArgs"]["named"].transform_values { |group| _resolve_ref_group(group, bindings, resolving, options) },
+            }
+            bindings[binding["name"]] = alias_result.merge(
+              "partialArgs" => partial_args, "unboundRefs" => _flatten_partial_refs(partial_args)
+            )
+          else
+            bindings[binding["name"]] = alias_result
+          end
         else
           # A bare identifier value must name something resolvable now (an
           # earlier binding, an alias, or an effect), as upstream's declareVar
@@ -1445,6 +1548,7 @@ module NoisemakerCpu
           end
           bindings[binding["name"]] = {
             "kind" => "value", "expr" => _capture_hex_colors(value, bindings), "resolved" => false, "value" => nil,
+            "unboundRefs" => _collect_unbound_refs(value, bindings, [binding["name"]], { throw_on_cycle: false }),
           }
         end
       end
