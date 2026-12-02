@@ -611,6 +611,14 @@ module NoisemakerCpu
         inner.merge("namespace" => namespace["name"])
       end
 
+      # Upstream's parser evaluates arithmetic at parse time and requires
+      # numeric operands (toNumber in shaders/src/lang/parser.js).
+      def to_number(node, loc)
+        return DSL._to_number(node) if DSL._is_number(node)
+
+        DSL._throw("Expected number", node.is_a?(Hash) && node["loc"] ? node["loc"] : loc)
+      end
+
       def parse_value_expression(min_precedence = 0)
         left = parse_value_unary
         loop do
@@ -622,27 +630,27 @@ module NoisemakerCpu
 
           operator = @tokens[@current]
           @current += 1
+          op_loc = DSL._location(operator)
           right = parse_value_expression(PRECEDENCE[operator["lexeme"]] + 1)
-          left = {
-            "kind" => "binary",
-            "operator" => operator["lexeme"],
-            "left" => left,
-            "right" => right,
-            "loc" => DSL._location(operator),
-          }
+          l = to_number(left, op_loc)
+          r = to_number(right, op_loc)
+          left = case operator["lexeme"]
+                 when "+" then l + r
+                 when "-" then l - r
+                 when "*" then l * r
+                 else l.fdiv(r) # Perl '/' is always float division (Ruby trap #2).
+                 end
         end
         left
       end
 
       def parse_value_unary
-        if match("-", "+")
+        return parse_value_unary if match("+")
+
+        if match("-")
           operator = previous
-          return {
-            "kind" => "unary",
-            "operator" => operator["lexeme"],
-            "argument" => parse_value_unary,
-            "loc" => DSL._location(operator),
-          }
+          op_loc = DSL._location(operator)
+          return -to_number(parse_value_unary, op_loc)
         end
         parse_value_primary
       end
