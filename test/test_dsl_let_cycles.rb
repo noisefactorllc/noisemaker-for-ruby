@@ -1,11 +1,5 @@
 # frozen_string_literal: true
 
-# Port of noisemaker-for-cpu test/dsl-let-cycles.test.js, adapted to the Ruby
-# API. GAP-055: partial and call lets refuse direct and indirect declaration-
-# time cycles (S001), matching upstream validator.js's declaration-time
-# substitution, while non-cyclic partial lets, shadowed rebindings, overridden
-# kwargs, and array literals stay accepted.
-
 require "minitest/autorun"
 require "json"
 require "open3"
@@ -75,10 +69,6 @@ class TestDslLetCycles < Minitest::Test
     end
   end
 
-  # The live check runs the pinned authority compiler over every case through
-  # node (the oracle checkout's reference compiler against the pinned upstream
-  # tree) when the reference roots are available, then requires this port to
-  # agree on acceptance and on the cycle report.
   def test_declaration_time_cycle_checks_match_the_pinned_authority_compiler_when_available
     reference_root = ENV["NM_REFERENCE_ROOT"]
     skip "NM_REFERENCE_ROOT is not set" unless reference_root
