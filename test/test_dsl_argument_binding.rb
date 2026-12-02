@@ -51,8 +51,14 @@ class TestDslArgumentBinding < Minitest::Test
   end
 
   def test_only_one_trailing_io_id_is_allowed_after_positional_targets
-    ['noise(1, _id: "n").write(o0)', 'noise().write(o0,)', 'noise().write(o0, _id: "x",)',
-     'noise().write(surface: o0, _id: "x")', 'noise().write(o0, other: "x")',
+    # Mixed calls keep trailing id metadata on the step and bind the positionals.
+    ['noise(1, _id: "n").write(o0)', 'noise(_id: "n", 1).write(o0)'].each do |body|
+      step = chains(body)[0][0]
+      assert_equal 1, step.fetch("params").fetch("type"), body
+      assert_equal "n", step.fetch("_id"), body
+    end
+    ['noise().write(o0,)', 'noise().write(o0, _id: "x",)',
+     'noise().write(surface: o0, _id: "x")', 'noise().write(o0, other: "x")', 'noise().write(o0, _id: "x", other: "x")',
      'noise3d().write3d(vol0, geo0, other: "x")', 'read(o0, other: "x").write(o0)'].each do |body|
       assert_raises(DSL::Error, body) { chains(body) }
     end
@@ -111,6 +117,9 @@ class TestDslArgumentBinding < Minitest::Test
       ["let t = rgbprobe(#f00)\nlet u = t(g: 0.25)", "u(_id: 'u')", {"r" => 1, "g" => 0.25, "b" => 0}],
       ["let t = rgbprobe(r: 0.25)\nlet u = t(#f00, 0.6)", "u(_id: 'u')", {"r" => 0.25, "g" => 0.6}],
       ["let t = rgbprobe(_id: 't')", "t(#f00)", {"r" => 1, "g" => 0, "b" => 0}],
+      ["", "rgbprobe(#f00, r: 0.25)", {"r" => 0.25, "g" => 0, "b" => 0}],
+      ["", "rgbprobe(#f00, 0.5, g: 0.25)", {"r" => 1, "g" => 0.25, "b" => 0, "a" => 0.5}],
+      ["", "rgbprobe(r: 0.25, #f00, 0.5)", {"r" => 0.25, "g" => 0, "b" => 0, "a" => 0.5}],
     ].each do |binding, call, expected|
       assert_equal expected, chains("#{binding}\nnoise().#{call}.write(o0)", effects)[0][1].fetch("params"), call
     end
@@ -118,5 +127,86 @@ class TestDslArgumentBinding < Minitest::Test
       mix = chains("let base = #f00\nlet t = blendMode(tex: #{expr})\nlet base = #0f0\nnoise().t().write(o0)", effects)[0][1]
       assert_equal expected, mix.fetch("inline_chains").first.fetch("chain").fetch("steps").last.fetch("params")
     end
+  end
+
+  def test_stable_calls_accept_mixed_positional_and_named_arguments_and_still_reject_object_literals
+    ["noise(12, seed: 7)", "noise(seed: 7, 12)"].each do |call|
+      step = chains("#{call}.write(o0)")[0][0]
+      assert_equal 12, step.fetch("params").fetch("type"), call
+      assert_equal 7, step.fetch("params").fetch("seed"), call
+    end
+    error = assert_raises(DSL::Error) { chains("noise({seed: 7}).write(o0)") }
+    assert_match(/Expected DSL value|Unexpected character/, error.message)
+  end
+
+  def test_ordinary_calls_accept_mixed_positional_and_named_arguments_and_bind_positionals_to_unclaimed_slots
+    compile = ->(body) { DSL.compile_dsl("#{HEADER}\n#{body}\nrender(o0)", EFFECTS) }
+
+    # Positional before named and named before positional on an ordinary generator.
+    ["noise(10, scaleY: 20).write(o0)", "noise(scaleY: 20, 10).write(o0)"].each do |body|
+      step = compile.call(body)["chains"][0]["steps"][0]
+      assert_equal 10, step.fetch("params").fetch("type"), body
+      assert_equal 20, step.fetch("params").fetch("scaleY"), body
+    end
+
+    # Mixer calls with an inline chain positional before or after a named argument.
+    ["solid().blendMode(noise(), mix: 0.5).write(o0)",
+     "solid().blendMode(mix: 0.5, noise()).write(o0)"].each do |body|
+      step = compile.call(body)["chains"][0]["steps"][1]
+      assert_equal "mixer/blendMode", step.fetch("effect_id"), body
+      assert_equal 0.5, step.fetch("params").fetch("mix"), body
+      assert_equal "surface", step.fetch("surfaces").fetch("tex")[0], body
+      assert_equal 1, step.fetch("inline_chains").length, body
+      assert_equal "synth/noise", step.fetch("inline_chains")[0].fetch("chain").fetch("steps")[0].fetch("effect_id"), body
+    end
+
+    # Keywords claim their own slots; positionals shift left-to-right into unclaimed slots.
+    shifted = compile.call("noise(type: 10, 4).write(o0)")["chains"][0]["steps"][0]
+    assert_equal 10, shifted.fetch("params").fetch("type")
+    assert_equal 4, shifted.fetch("params").fetch("octaves")
+
+    interleaved = compile.call("noise(10, octaves: 4, 25).write(o0)")["chains"][0]["steps"][0]
+    assert_equal 10, interleaved.fetch("params").fetch("type")
+    assert_equal 4, interleaved.fetch("params").fetch("octaves")
+    assert_equal 25, interleaved.fetch("params").fetch("scaleX")
+
+    # Duplicate keywords in a mixed call let the last keyword win without consuming extra positional slots.
+    dup_kw = compile.call("noise(type: 1, type: 2, 4).write(o0)")["chains"][0]["steps"][0]
+    assert_equal 2, dup_kw.fetch("params").fetch("type")
+    assert_equal 4, dup_kw.fetch("params").fetch("octaves")
+
+    # Mixed osc() fills unclaimed slots left to right.
+    osc_mixed = compile.call("noise(scaleX: osc(oscKind.tri, speed: 3, 0.2)).write(o0)")["chains"][0]["steps"][0].fetch("params").fetch("scaleX")
+    assert_equal "Oscillator", osc_mixed.fetch("type")
+    assert_equal 1, osc_mixed.fetch("oscType")
+    assert_equal 0.2, osc_mixed.fetch("min")
+    assert_equal 1, osc_mixed.fetch("max")
+    assert_equal 3, osc_mixed.fetch("speed")
+
+    # Partials written mixed at the call or definition site shift positionals; non-mixed merges keep index binding.
+    partial_call_mixed = compile.call("let p = noise(type: 10)\np(4, seed: 7).write(o0)")["chains"][0]["steps"][0]
+    assert_equal 10, partial_call_mixed.fetch("params").fetch("type")
+    assert_equal 4, partial_call_mixed.fetch("params").fetch("octaves")
+    assert_equal 7, partial_call_mixed.fetch("params").fetch("seed")
+
+    partial_def_mixed = compile.call("let p = noise(type: 10, 4)\np(seed: 7).write(o0)")["chains"][0]["steps"][0]
+    assert_equal 10, partial_def_mixed.fetch("params").fetch("type")
+    assert_equal 4, partial_def_mixed.fetch("params").fetch("octaves")
+    assert_equal 7, partial_def_mixed.fetch("params").fetch("seed")
+
+    # Excess positionals in mixed calls warn and are discarded before evaluation or inline-chain compilation.
+    _, warnings = capture_io do
+      ["solid(#f00, alpha: 0.5, 0.7).write(o0)",
+       "solid(#f00, alpha: 0.5, bogus()).write(o0)"].each do |body|
+        step = compile.call(body)["chains"][0]["steps"][0]
+        assert_equal({ "color" => [1, 0, 0], "alpha" => 0.5 }, step.fetch("params"), body)
+        refute step.key?("inline_chains"), body
+      end
+    end
+    assert_equal ["Too many positional arguments for solid(): 'solid' takes 2\n"] * 2, warnings.lines
+
+    # Unknown named parameters in mixed calls are still refused.
+    error = assert_raises(DSL::Error) { compile.call("noise(10, bogus: 1).write(o0)") }
+    assert_match(/Unknown parameter "bogus"/, error.message)
   end
 end

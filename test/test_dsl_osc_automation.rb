@@ -155,7 +155,7 @@ class TestDslOscAutomation < Minitest::Test
   end
 
   def test_an_osc_value_survives_compile_unchanged_and_animates_across_time
-    source = "search synth, filter\nsolid().vignette(brightness: osc(tri)).write(o0)\nrender(o0)"
+    source = "search synth, filter\nsolid().vignette(brightness: osc(type: tri)).write(o0)\nrender(o0)"
     early = render(source, time: 0.1)
     mid = render(source, time: 0.5)
     refute_equal early.to_rgba8, mid.to_rgba8
@@ -172,7 +172,7 @@ class TestDslOscAutomation < Minitest::Test
     shape_spec = BUNDLE_EFFECTS.fetch("classicNoisedeck/cellNoise")["params"].fetch("shape")
     assert_equal({ "type" => "int" }, NoisemakerCpu::Renderer._automation_param_spec(shape_spec))
     result = render(
-      "search classicNoisedeck\ncellNoise(shape: osc(sine)).write(o0)\nrender(o0)", time: time
+      "search classicNoisedeck\ncellNoise(shape: osc(type: sine)).write(o0)\nrender(o0)", time: time
     )
     raw = automation.evaluate_automation(
       { "type" => "Oscillator", "oscType" => 0, "min" => 0, "max" => 1, "speed" => 1, "offset" => 0, "seed" => 1 }, time
@@ -188,24 +188,29 @@ class TestDslOscAutomation < Minitest::Test
     )
   end
 
-  def test_osc_compile_errors_mirror_the_upstream_contract
-    assert_match(/oscKind/, err_str {
-      render("search synth, filter\nsolid().vignette(brightness: osc(wobble)).write(o0)\nrender(o0)")
-    })
-    assert_match(/oscKind/, err_str {
-      render("search synth, filter\nsolid().vignette(brightness: osc(7)).write(o0)\nrender(o0)")
-    })
+  def test_osc_compile_errors_and_fallbacks_mirror_the_upstream_contract
+    pixels = ->(source) { render(source, width: 1, height: 1).to_rgba8 }
+    # An osc() whose first positional is not an oscKind member is not an
+    # oscillator upstream: the parameter takes its default.
+    default_pixels = pixels.call("search synth, filter\nsolid().vignette().write(o0)\nrender(o0)")
+    assert_equal default_pixels, pixels.call(
+      "search synth, filter\nsolid().vignette(brightness: osc(wobble)).write(o0)\nrender(o0)"
+    )
+    assert_equal default_pixels, pixels.call(
+      "search synth, filter\nsolid().vignette(brightness: osc(7)).write(o0)\nrender(o0)"
+    )
     assert_match(/unknown parameter 'phase'/, err_str {
-      render("search synth, filter\nsolid().vignette(brightness: osc(type: sine, phase: 1)).write(o0)\nrender(o0)")
+      render("search synth, filter\nsolid().vignette(brightness: osc(type: sine, phase: 1)).write(o0)\nrender(o0)",
+             width: 1, height: 1)
     })
     assert_match(/min must be a number/, err_str {
-      render("search synth, filter\nsolid().vignette(brightness: osc(type: sine, min: [1, 2])).write(o0)\nrender(o0)")
+      render("search synth, filter\nsolid().vignette(brightness: osc(type: sine, min: [1, 2])).write(o0)\nrender(o0)",
+             width: 1, height: 1)
     })
-    # A color parameter keeps rejecting automation values (upstream
-    # normalizeValue's non-float/int branches).
-    assert_match(/color/, err_str {
-      render("search synth\nsolid(color: osc(sine)).write(o0)\nrender(o0)")
-    })
+    # A color parameter takes its declared default through the same fallback
+    # (upstream normalizeValue's color branch sees the fallback value, not the call).
+    assert_equal pixels.call("search synth\nsolid().write(o0)\nrender(o0)"),
+                 pixels.call("search synth\nsolid(color: osc(sine)).write(o0)\nrender(o0)")
   end
 
   def test_osc_nesting_beyond_the_upstream_depth_limit_is_rejected_at_compile_time
@@ -281,6 +286,198 @@ class TestUnsupportedRealtimeInput < Minitest::Test
         baseline = NoisemakerCpu::Renderer.render_dsl("search synth\nnoise(seed: 1).write(o0)\nrender(o0)", width: 8, height: 8, seed: 1, time: 0.25)
         assert_equal baseline.to_rgba8, result.to_rgba8
       end
+    end
+  end
+
+  def compile_program(body, header = "search synth, filter, mixer")
+    NoisemakerCpu::DSL.compile_dsl("#{header}\n#{body}\nrender(o0)", BUNDLE_EFFECTS)
+  end
+
+  def test_osc_resolves_osc_type_enum_paths_directly_and_via_let_and_drops_excess_positionals
+    expected_types = [["sine", 0], ["linear", 1], ["sawtooth", 2], ["sawtoothInv", 3],
+                      ["square", 4], ["noise1d", 5], ["noise2d", 6]]
+    expected_types.each do |name, kind|
+      direct = compile_program("noise(scaleX: osc(type: oscType.#{name}, min: 0.2, max: 0.8)).write(o0)", "search synth")
+      assert_equal kind, direct["chains"][0]["steps"][0]["params"]["scaleX"]["oscType"], "direct oscType.#{name}"
+      assert_empty direct["diagnostics"], "direct oscType.#{name} diagnostics"
+
+      via_let = compile_program("let k = oscType.#{name}\nnoise(scaleX: osc(type: k)).write(o0)", "search synth")
+      assert_equal kind, via_let["chains"][0]["steps"][0]["params"]["scaleX"]["oscType"], "let oscType.#{name}"
+      assert_empty via_let["diagnostics"], "let oscType.#{name} diagnostics"
+
+      chained = compile_program("let k1 = oscType.#{name}\nlet k2 = k1\nnoise(scaleX: osc(type: k2)).write(o0)", "search synth")
+      assert_equal kind, chained["chains"][0]["steps"][0]["params"]["scaleX"]["oscType"], "chained let oscType.#{name}"
+      assert_empty chained["diagnostics"], "chained let oscType.#{name} diagnostics"
+    end
+
+    # An unknown oscType member and a bare oscType-only name fall back to oscType 0 with S002.
+    [["oscType.bogus", "oscType.bogus"], ["linear", "linear"]].each do |type, label|
+      fallback = compile_program("noise(scaleX: osc(type: #{type})).write(o0)", "search synth")
+      assert_equal 0, fallback["chains"][0]["steps"][0]["params"]["scaleX"]["oscType"], type
+      assert_equal(
+        [{ "code" => "S002", "severity" => "warning",
+           "message" => "osc() type must resolve to a supported enum value: '#{label}'" }],
+        fallback["diagnostics"], type
+      )
+    end
+
+    # Excess positional arguments on an oscillator are dropped; a bare first
+    # positional is not an oscillator, so the parameter takes its default with S002.
+    fallback = compile_program("noise(scaleX: osc(sine, 0, 1, 1, 0, 1, 999)).write(o0)", "search synth")
+    assert_equal 75, fallback["chains"][0]["steps"][0]["params"]["scaleX"]
+    assert_equal(
+      [{ "code" => "S002", "severity" => "warning",
+         "message" => "Argument out of range for 'scaleX' in noise()" }],
+      fallback["diagnostics"]
+    )
+
+    dropped = compile_program("noise(scaleX: osc(sine, 0, 1, 1, 0, 1, speed: 2)).write(o0)", "search synth")
+    dropped_value = dropped["chains"][0]["steps"][0]["params"]["scaleX"]
+    assert_equal 2, dropped_value["speed"]
+    assert_equal 1, dropped_value["offset"]
+    assert_equal 0, dropped_value["seed"]
+    assert_empty dropped["diagnostics"]
+
+    exact_mixed = compile_program("noise(scaleX: osc(type: oscType.linear, 0.2, 0.8, 2, 0.1, 7)).write(o0)", "search synth")
+    exact_value = exact_mixed["chains"][0]["steps"][0]["params"]["scaleX"]
+    assert_equal 1, exact_value["oscType"]
+    assert_equal 7, exact_value["seed"]
+    assert_empty exact_mixed["diagnostics"]
+  end
+
+  def test_osc_follows_the_authority_for_excess_positionals_calls_that_are_not_oscillators_and_unresolved_types
+    step_for = lambda do |program, func|
+      program["chains"].flat_map { |chain| chain["steps"] }
+                       .find { |entry| entry["effect_id"]&.end_with?("/#{func}") }
+    end
+    param = lambda do |program, func, name|
+      step_for.call(program, func)["params"][name]
+    end
+    spec_default = lambda do |program, func, name|
+      spec = BUNDLE_EFFECTS.fetch(step_for.call(program, func).fetch("effect_id"))
+      spec["params"][name]["default"]
+    end
+    oscillator = ->(value) { value.slice("type", "oscType", "min", "max", "speed", "offset", "seed") }
+    osc = lambda do |fields = {}|
+      { "type" => "Oscillator", "oscType" => 0, "min" => 0, "max" => 1, "speed" => 1, "offset" => 0, "seed" => 1 }.merge(fields)
+    end
+    out_of_range = ->(name, func) do
+      { "code" => "S002", "severity" => "warning", "message" => "Argument out of range for '#{name}' in #{func}()" }
+    end
+    unresolved_type = lambda do |label|
+      message = label ? "osc() type must resolve to a supported enum value: '#{label}'" :
+                        "osc() type must resolve to a supported enum value"
+      { "code" => "S002", "severity" => "warning", "message" => message }
+    end
+
+    # The authority's parser fills the six slots and drops every further positional, with no diagnostic.
+    [["osc(oscKind.sine, 0, 1, 1, 0, 1, 999)", {}],
+     ["osc(oscKind.sine, 0, 1, 1, 0, 1, 999, 5)", {}],
+     ["osc(oscKind.sine, 0, 1, 1, 0, 1, unknownVar)", {}],
+     ["osc(type: oscKind.sine, 0, 1, 1, 0, 1, 999)", {}],
+     ["osc(type: oscType.linear, 0, 1, 1, 0, 1, 7)", { "oscType" => 1 }],
+     ["osc(oscKind.tri, 0.2, 0.8, 2, 0.1, 3, 99)", { "oscType" => 1, "min" => 0.2, "max" => 0.8, "speed" => 2, "offset" => 0.1, "seed" => 3 }],
+     ["osc(sine, 0, 1, 1, 0, 1, speed: 2)", { "speed" => 2, "offset" => 1, "seed" => 0 }]].each do |call, fields|
+      program = compile_program("noise(scaleX: #{call}).write(o0)")
+      assert_equal osc.call(fields), oscillator.call(param.call(program, "noise", "scaleX")), call
+      assert_empty program["diagnostics"], call
+    end
+
+    # An osc() call with no type keyword, no oscKind member first, and keywords other
+    # than the oscillator's own is not an oscillator: the parameter takes its default with S002.
+    ["noise(scaleX: osc(sine, 0, 1, 1, 0, 1, 999)).write(o0)",
+     "noise(scaleX: osc(sine, 0, 1, 1, 0, 1)).write(o0)",
+     "noise(scaleX: osc(oscType.linear, 2, 8)).write(o0)",
+     "noise(scaleX: osc(tri)).write(o0)",
+     "noise(scaleX: osc(1, 0, 1)).write(o0)",
+     "noise(scaleX: osc(sine, foo: 1)).write(o0)",
+     "noise(scaleX: osc(sine, unknownVar)).write(o0)",
+     "let k = oscKind.sine\nnoise(scaleX: osc(k, 0, 1)).write(o0)",
+     "let o = osc(sine, 0, 1)\nnoise(scaleX: o).write(o0)"].each do |body|
+      program = compile_program(body)
+      assert_equal spec_default.call(program, "noise", "scaleX"), param.call(program, "noise", "scaleX"), body
+      assert_equal [out_of_range.call("scaleX", "noise")], program["diagnostics"], body
+    end
+
+    [["noise(octaves: osc(sine, 0, 1)).write(o0)", "noise", "octaves"],
+     ["noise(seed: osc(sine, 0, 1)).write(o0)", "noise", "seed"],
+     ["noise(wrap: osc(sine)).write(o0)", "noise", "wrap"],
+     ["noise(colorMode: osc(sine)).write(o0)", "noise", "colorMode"],
+     ["solid(color: osc(sine)).write(o0)", "solid", "color"],
+     ["noise().tint(color: osc(sine)).write(o0)", "tint", "color"],
+     ["media(imageSize: osc(sine)).write(o0)", "media", "imageSize"]].each do |body, func, name|
+      program = compile_program(body)
+      assert_equal spec_default.call(program, func, name), param.call(program, func, name), body
+      assert_equal [out_of_range.call(name, func)], program["diagnostics"], body
+    end
+
+    # Member parameters fall back to their declared default without S002; string parameters reject with S001.
+    palette_fallback = compile_program("noise().palette(index: osc(sine)).write(o0)")
+    assert_equal spec_default.call(palette_fallback, "palette", "index"), param.call(palette_fallback, "palette", "index")
+    assert_empty palette_fallback["diagnostics"]
+    error = assert_raises(NoisemakerCpu::DSL::Error) { compile_program("noise().text(text: osc(sine)).write(o0)") }
+    assert_equal "S001", error.code
+    assert_includes error.message, "String parameter 'text' requires a quoted string literal, got Call"
+
+    # Diagnostics follow parameter definition order regardless of argument write order.
+    ordered_a = compile_program("noise(scaleX: osc(sine, 0, 1), octaves: osc(sine)).write(o0)")
+    ordered_b = compile_program("noise(octaves: osc(sine), scaleX: osc(sine, 0, 1)).write(o0)")
+    assert_equal [out_of_range.call("octaves", "noise"), out_of_range.call("scaleX", "noise")], ordered_a["diagnostics"]
+    assert_equal [out_of_range.call("octaves", "noise"), out_of_range.call("scaleX", "noise")], ordered_b["diagnostics"]
+
+    [["osc(sine, min: 0.2)", { "min" => 0.2 }], ["osc(min: 0.2)", { "min" => 0.2 }], ["osc()", {}]].each do |call, fields|
+      program = compile_program("noise(scaleX: #{call}).write(o0)")
+      assert_equal osc.call(fields), oscillator.call(param.call(program, "noise", "scaleX")), call
+      assert_empty program["diagnostics"], call
+    end
+
+    # A type that names no kind from 0 to 6 falls back to 0 with S002.
+    [["oscType.nope", "oscType.nope"],
+     ["oscKind.nope", "oscKind.nope"],
+     ["foo.bar", "foo.bar"],
+     ["oscKind.sine.x", "oscKind.sine.x"],
+     ["zzz", "zzz"],
+     ["linear", "linear"],
+     ["9", "9"],
+     ["2.5", "2.5"],
+     ["-1", "-1"],
+     ["true", "true"],
+     ["false", "[Boolean]"],
+     ["midiMode.polyPressure", "midiMode.polyPressure"],
+     ["1 + 9", "10"],
+     ["[1, 2]", "[ArrayLiteral]"],
+     ["vec3(1, 2, 3)", "vec3"],
+     ["#ff0000", "1,0,0,1"],
+     ["osc(type: sine)", "[Oscillator]"],
+     ["osc(sine)", nil]].each do |type, label|
+      program = compile_program("noise(scaleX: osc(type: #{type})).write(o0)")
+      assert_equal osc.call, oscillator.call(param.call(program, "noise", "scaleX")), type
+      assert_equal [unresolved_type.call(label)], program["diagnostics"], type
+    end
+
+    let_osc_type = compile_program("let o = osc(type: sine)\nnoise(scaleX: osc(type: o)).write(o0)")
+    assert_equal osc.call, oscillator.call(param.call(let_osc_type, "noise", "scaleX"))
+    assert_equal [unresolved_type.call("[Oscillator]")], let_osc_type["diagnostics"]
+
+    positional_nope = compile_program("noise(scaleX: osc(oscKind.nope, 0, 1)).write(o0)")
+    assert_equal osc.call, oscillator.call(param.call(positional_nope, "noise", "scaleX"))
+    assert_equal [unresolved_type.call("oscKind.nope")], positional_nope["diagnostics"]
+
+    [["synth.noise.colorMode.rgb", 1],
+     ["palette.fiveG", 2],
+     ["tri", 1],
+     ["sine", 0],
+     ["0", 0]].each do |type, osc_type|
+      program = compile_program("noise(scaleX: osc(type: #{type})).write(o0)")
+      assert_equal osc.call("oscType" => osc_type), oscillator.call(param.call(program, "noise", "scaleX")), type
+      assert_empty program["diagnostics"], type
+    end
+
+    [["noise(scaleX: osc(type: \"sine\")).write(o0)", "String literal not allowed for osc() type: 'sine'"],
+     ["let s = \"sine\"\nnoise(scaleX: osc(type: s)).write(o0)", "String literal not allowed for osc() type: 'sine'"],
+     ["noise(scaleX: osc(oscKind.sine, foo: 1)).write(o0)", "unknown parameter 'foo'"]].each do |body, message|
+      error = assert_raises(NoisemakerCpu::DSL::Error) { compile_program(body) }
+      assert_includes error.message, message
     end
   end
 end

@@ -544,9 +544,8 @@ module NoisemakerCpu
         consume("(")
         args = []
         mode = nil
-        # Upstream's parseCall lets the midi() and audio() value calls mix positional
-        # and keyword arguments (`allowMixed`); every other call keeps one form.
-        allow_mixed = name["lexeme"] == "midi" || name["lexeme"] == "audio"
+        # Upstream's parseCall sets allowMixed = true for every call: keywords claim
+        # their own slots and positionals fill remaining unclaimed slots left to right.
         unless check(")")
           loop do
             is_named = peek["type"] == "identifier" && peek(1)["lexeme"] == ":"
@@ -554,9 +553,6 @@ module NoisemakerCpu
               DSL._throw("write() requires a positional surface before _id", DSL._location(peek))
             end
             next_mode = is_named ? "named" : "positional"
-            if mode && mode != next_mode && !allow_mixed
-              DSL._throw("Cannot mix positional and named arguments", DSL._location(peek))
-            end
             mode = mode && mode != next_mode ? "mixed" : next_mode
             arg_name = nil
             if is_named
@@ -791,13 +787,97 @@ module NoisemakerCpu
     OSC_PARAM_ORDER = %w[type min max speed offset seed].freeze
     MAX_AUTOMATION_DEPTH = 8
 
+    # Mirrors upstream shaders/src/lang/std_enums.js (palette entries come from the
+    # registry's filter/palette definition so they stay in lockstep with the catalog).
+    STATIC_STD_ENUMS = {
+      "channel" => { "r" => 0, "g" => 1, "b" => 2, "a" => 3 },
+      "color" => { "mono" => 0, "rgb" => 1, "hsv" => 2 },
+      "oscType" => { "sine" => 0, "linear" => 1, "sawtooth" => 2, "sawtoothInv" => 3,
+                     "square" => 4, "noise1d" => 5, "noise2d" => 6 },
+      "oscKind" => OSC_KINDS,
+      "midiMode" => {
+        "noteChange" => 0, "gateNote" => 1, "gateVelocity" => 2, "triggerNote" => 3, "velocity" => 4,
+        "cc" => 5, "cc14" => 6, "nrpn" => 7, "pitchBend" => 8, "pressure" => 9, "polyPressure" => 10,
+      },
+      "midiZone" => { "lower" => 0, "upper" => 1 },
+      "audioBand" => { "low" => 0, "mid" => 1, "high" => 2, "vol" => 3, "raw" => 4 },
+    }.freeze
+
+    # Mirrors upstream shaders/src/renderer/canvas.js sanitizeEnumName.
+    def self._sanitize_enum_name(name)
+      result = name.gsub(/\s+(.)/) { Regexp.last_match(1).upcase }.gsub(/\s+/, "").gsub(/[^a-zA-Z0-9_]/, "")
+      result.match?(/\A[A-Za-z_][A-Za-z0-9_]*\z/) ? result : nil
+    end
+
+    # [effectCount, registered, standard] per registry object (upstream keeps a
+    # WeakMap keyed by the registry; Ruby's ObjectSpace::WeakMap does the same).
+    ENUM_CACHE = ObjectSpace::WeakMap.new
+
+    def self._enums_for(registry)
+      count = registry.length
+      cached = ENUM_CACHE[registry]
+      return cached if cached.is_a?(Array) && cached[0] == count
+
+      registered = {}
+      palette = {}
+      palette_choices = registry.dig("filter/palette", "params", "index", "choices")
+      if palette_choices.is_a?(Hash)
+        palette_choices.each do |name, val|
+          palette[name] = val unless name.end_with?(":") || val.nil?
+        end
+      end
+      registry.each_value do |effect|
+        (effect["params"] || {}).each do |param_name, param_spec|
+          next unless param_spec.is_a?(Hash) && param_spec["choices"].is_a?(Hash) &&
+                      param_spec["enum"].nil? && param_spec["enumPath"].nil?
+
+          ns = (registered[effect["namespace"]] ||= {})
+          fn = (ns[effect["func"]] ||= {})
+          table = (fn[param_name] ||= {})
+          param_spec["choices"].each do |choice_name, val|
+            next if choice_name.end_with?(":") || val.nil?
+
+            table[choice_name] = val
+            sanitized = _sanitize_enum_name(choice_name)
+            table[sanitized] = val if sanitized && sanitized != choice_name
+          end
+        end
+      end
+      standard = STATIC_STD_ENUMS.merge("palette" => palette)
+      tables = [count, registered, standard]
+      ENUM_CACHE[registry] = tables
+      tables
+    end
+
+    def self._resolve_enum_path(segments, bindings)
+      return nil unless segments.is_a?(Array) && !segments.empty?
+
+      _count, registered, standard = _enums_for(bindings.registry)
+      head, *rest = segments
+      cur = if registered.key?(head)
+              registered[head]
+            elsif standard.key?(head)
+              standard[head]
+            else
+              return nil
+            end
+      rest.each do |part|
+        if cur.is_a?(Hash) && cur.key?(part)
+          cur = cur[part]
+        else
+          return nil
+        end
+      end
+      cur
+    end
+
     # The `let` bindings of a program, plus the compiler of chain arguments. A chain in
     # an argument (`tex: solid(color: #f00)`) compiles to its own chain that writes a
     # hidden surface. The consuming step carries it in `inline_chains`, and the
     # renderer runs it before the step, as upstream's validator compiles the chain into
     # temporary steps ahead of the consuming effect.
     class Scope < Hash
-      attr_accessor :registry, :search, :pending, :inline_count
+      attr_accessor :registry, :search, :pending, :inline_count, :diagnostics
       # Names of the program's lets that a later statement declares. Reading one
       # before its let reports S003, as upstream's validator does.
       attr_accessor :pending_names
@@ -808,6 +888,7 @@ module NoisemakerCpu
         @search = search
         @pending = nil
         @inline_count = 0
+        @diagnostics = []
         @pending_names = nil
       end
 
@@ -826,43 +907,54 @@ module NoisemakerCpu
     # transformOscInvocation plus the validator's compileAutomationDescriptor:
     # positional args fill type/min/max/speed/offset/seed in order, kwargs select
     # by name, every field defaults as upstream defaults, min/max clamp into
-    # [0,1], nested osc() fields are allowed, and the oscType resolves from an
-    # integer 0..6 or an oscKind name (bare or oscKind-qualified). Invalid
-    # programs raise a located Error, as everywhere else in this compiler.
+    # [0,1], nested osc() fields are allowed, positionals past the sixth slot are
+    # dropped, and the oscType resolves as upstream resolveAutomationEnum does
+    # (see _osc_type_of). Invalid programs raise a located Error, as everywhere
+    # else in this compiler.
     def self._compile_oscillator(call, bindings, depth, resolving = [])
       if depth > MAX_AUTOMATION_DEPTH
         _throw("Automation nesting exceeds the maximum depth of #{MAX_AUTOMATION_DEPTH}", call["loc"])
       end
       fields = {}
-      if call["argMode"] == "named"
-        call["args"].each do |arg|
+      positional = []
+      call["args"].each do |arg|
+        if arg["name"]
           unless OSC_PARAM_ORDER.include?(arg["name"])
             _throw("osc() unknown parameter '#{arg['name']}'; valid: #{OSC_PARAM_ORDER.join(', ')}", call["loc"])
           end
           fields[arg["name"]] = arg["value"]
+        else
+          positional << arg["value"]
         end
-      else
-        call["args"].each_with_index do |arg, index|
-          fields[OSC_PARAM_ORDER[index]] = arg["value"] if index < OSC_PARAM_ORDER.length
+      end
+      # Positionals left after the six slots are filled bind to nothing and are
+      # never evaluated, with no diagnostic (upstream transformOscInvocation).
+      pos_cursor = 0
+      OSC_PARAM_ORDER.each do |param_name|
+        if !fields.key?(param_name) && pos_cursor < positional.length
+          fields[param_name] = positional[pos_cursor]
+          pos_cursor += 1
         end
       end
 
-      raw_type = fields.key?("type") ? _evaluate_value(fields["type"], bindings, depth + 1, resolving) : 0
-      osc_type =
-        if raw_type.is_a?(Numeric) && raw_type.to_f.finite? && raw_type == raw_type.to_i
-          unless raw_type.to_i >= 0 && raw_type.to_i <= 6
-            _throw("osc() type must resolve to a supported oscKind value (0-6)", call["loc"])
-          end
-          raw_type.to_i
-        elsif raw_type.is_a?(String)
-          kind_name = raw_type.start_with?("oscKind.") ? raw_type["oscKind.".length..] : raw_type
-          unless OSC_KINDS.key?(kind_name)
-            _throw("osc() type must resolve to a supported oscKind value; got \"#{raw_type}\"", call["loc"])
-          end
-          OSC_KINDS[kind_name]
-        else
-          _throw("osc() type must resolve to a supported oscKind value", call["loc"])
-        end
+      raw_type_meta = { "fromString" => false, "rawType" => true }
+      raw_type = fields.key?("type") ? _evaluate_value(fields["type"], bindings, depth + 1, resolving, raw_type_meta) : 0
+      if raw_type.is_a?(String) && raw_type_meta["fromString"]
+        base_message = "String literal not allowed for osc() type"
+        message = raw_type && !base_message.include?(raw_type) ? "#{base_message}: '#{raw_type}'" : base_message
+        type_loc = fields["type"]["loc"] if fields["type"].is_a?(Hash)
+        _throw(message, type_loc || call["loc"], "S001")
+      end
+      osc_type = _osc_type_of(raw_type, bindings)
+      if osc_type.nil?
+        base_message = "osc() type must resolve to a supported enum value"
+        label = _osc_type_label(raw_type, _bound_expression(fields["type"], bindings))
+        message = label && !base_message.include?(label) ? "#{base_message}: '#{label}'" : base_message
+        bindings.diagnostics << {
+          "code" => "S002", "severity" => "warning", "message" => message,
+        }.freeze
+        osc_type = 0
+      end
 
       number_field = lambda do |node, name, fallback, clamp|
         return fallback if node.nil?
@@ -888,6 +980,68 @@ module NoisemakerCpu
         "offset" => number_field.call(fields["offset"], "offset", 0, false),
         "seed" => number_field.call(fields["seed"], "seed", 1, false),
       }
+    end
+
+    # Upstream resolveAutomationEnum(node.oscType, 'oscKind', 0, 0..6, 'osc', 'type'):
+    # a number, an enum member path or a bare oscKind name gives the kind it names
+    # when that is one of 0 to 6. Anything else gives nil, and the caller falls
+    # back to 0 with S002.
+    def self._osc_type_of(raw_type, bindings)
+      kind =
+        if raw_type.is_a?(Numeric)
+          raw_type
+        elsif raw_type.is_a?(String)
+          raw_type.include?(".") ? _resolve_enum_path(raw_type.split("."), bindings) : (OSC_KINDS.key?(raw_type) ? OSC_KINDS[raw_type] : nil)
+        end
+      return nil unless kind.is_a?(Numeric) && kind.to_f.finite? && kind == kind.to_i && kind >= 0 && kind <= 6
+
+      kind.to_i
+    end
+
+    # The name upstream's pushDiag appends to the S002 message (extractIdentifierName):
+    # an identifier or member path, or the literal's value, with `[Type]` when the
+    # value is falsy or the node has none.
+    def self._osc_type_label(raw_type, node)
+      return "osc" if OSC_EFFECT_CALL.equal?(raw_type)
+      return raw_type.to_s if raw_type.is_a?(String)
+      if raw_type.is_a?(Numeric)
+        return "[Number]" if raw_type.to_f.nan? || raw_type.to_f.zero?
+
+        return raw_type.to_s
+      end
+      return "true" if raw_type.equal?(true)
+      return "[Boolean]" if raw_type.equal?(false)
+      if node.is_a?(HexColor)
+        # JS String([...values]) formats each number without a trailing ".0".
+        values = raw_type.length == 3 ? raw_type + [1] : raw_type
+        return values.map { |v| v.is_a?(Numeric) && v.to_f.finite? && v == v.to_i ? v.to_i.to_s : v.to_s }.join(",")
+      end
+      if raw_type.is_a?(Array)
+        return "vec#{node['width']}" if node.is_a?(Hash) && node["kind"] == "vector"
+
+        return "[ArrayLiteral]"
+      end
+      return "[Oscillator]" if Automation.automation_value?(raw_type)
+
+      node_type = node.is_a?(Hash) && node["kind"] == "Call" ?
+                  { "osc" => "Oscillator", "midi" => "Midi", "audio" => "Audio" }[node["name"]] : nil
+      "[#{node_type || 'unknown'}]"
+    end
+
+    # Upstream's parser makes osc() an oscillator only when it has a `type:` keyword,
+    # an oscKind member as its first positional, no arguments at all, or keywords
+    # that are all oscillator fields. Any other osc() stays a call to an effect named
+    # `osc`, which a parameter gives its default with S002, without evaluating the
+    # call's arguments.
+    OSC_EFFECT_CALL = { "kind" => "oscEffectCall" }.freeze
+
+    def self._is_oscillator_call(call)
+      positional, named = call["args"].partition { |arg| arg["name"].nil? }
+      first = positional[0]&.dig("value")
+      named.any? { |arg| arg["name"] == "type" } ||
+        (first.is_a?(Hash) && first["kind"] == "identifier" && first["name"].start_with?("oscKind.")) ||
+        (positional.empty? && named.empty?) ||
+        (!named.empty? && named.all? { |arg| OSC_PARAM_ORDER.include?(arg["name"]) })
     end
 
     # Math.max(0, Math.min(1, value)) for an already-validated finite number.
@@ -935,12 +1089,24 @@ module NoisemakerCpu
 
     # `resolving` threads the chain of binding names currently being resolved so a
     # cyclic let set (`let a = b`, `let b = a`) fails instead of looping forever,
-    # as upstream's validator substitution detects the same cycle.
-    def self._evaluate_value(value, bindings, osc_depth = 0, resolving = [])
-      return 1 if value == true
-      return 0 if value == false
+    # as upstream's validator substitution detects the same cycle. `meta` collects
+    # evaluation facts for the caller: `fromString` marks a result that came from
+    # a string literal or a let bound to one (upstream's S001 string checks), and
+    # `rawType` keeps the oscillator's type booleans unlowered (upstream rejects
+    # a boolean osc() type through its own S002 path; see the deviation note at
+    # the top of this file for the port's boolean lowering).
+    def self._evaluate_value(value, bindings, osc_depth = 0, resolving = [], meta = nil)
+      if value.equal?(true) || value.equal?(false)
+        return value if meta&.[]("rawType")
+
+        return value.equal?(true) ? 1 : 0
+      end
       # JS's Array branch recurses without the depth argument (mirrored).
       return value.map { |item| _evaluate_value(item, bindings, osc_depth, resolving) } if value.is_a?(Array)
+      if value.is_a?(String)
+        meta["fromString"] = true if meta
+        return value
+      end
       return value unless value.is_a?(Hash)
 
       kind = value["kind"] || ""
@@ -948,6 +1114,8 @@ module NoisemakerCpu
       when "surface"
         value
       when "Call"
+        return OSC_EFFECT_CALL if value["name"] == "osc" && !_is_oscillator_call(value)
+
         if %w[midi audio].include?(value["name"])
           warn "Warning: #{value['name']}() is unsupported in CPU ports; real-time input is unavailable. Ignoring this unsupported input value."
           return UNSUPPORTED_INPUT
@@ -970,13 +1138,19 @@ module NoisemakerCpu
           # (upstream 9cc041d0) makes a chain see only lets declared at or before
           # its own index, so a name declared by a later let is pending here and
           # reading it reports S003, as upstream does.
-          return binding["value"] if binding["resolved"]
+          if binding["resolved"]
+            meta["fromString"] = true if meta && binding["fromString"]
+            return binding["value"]
+          end
 
           if resolving.include?(name)
             _throw("Automation cycle detected: #{(resolving + [name]).join(' -> ')}", value["loc"])
           end
-          binding["value"] = _evaluate_value(binding["expr"], bindings, osc_depth, resolving + [name])
+          binding_meta = { "fromString" => false }
+          binding["value"] = _evaluate_value(binding["expr"], bindings, osc_depth, resolving + [name], binding_meta)
+          binding["fromString"] = binding_meta["fromString"]
           binding["resolved"] = true
+          meta["fromString"] = true if meta && binding["fromString"]
           return binding["value"]
         end
         if bindings.respond_to?(:pending_names) && bindings.pending_names&.include?(name)
@@ -1073,15 +1247,57 @@ module NoisemakerCpu
     end
 
     def self._resolve_args(args, bindings, call = nil, spec = nil)
-      args.map.with_index do |arg, index|
+      positional = 0
+      diagnostic_groups = []
+      resolved_args = args.map do |arg|
+        diagnostic_start = bindings.diagnostics.length
+        written = arg["name"]
+        if written.nil? && spec
+          written = spec["paramOrder"][positional]
+          positional += 1
+        end
+        name = spec ? (spec.dig("paramAliases", written) || written) : written
         expr = _bound_expression(arg["value"], bindings)
         if spec && expr.is_a?(Hash) && expr["kind"] == "Chain" &&
            expr["calls"].any? { |entry| entry["kind"] != "Call" || %w[read read3d].include?(entry["name"]) }
-          name = spec.dig("paramAliases", arg["name"]) || arg["name"] || spec["paramOrder"][index]
           _throw("Chain for argument '#{name}' in #{call['name']}() may contain only effect calls", expr["loc"], "S001")
         end
-        arg.merge("value" => _resolve_arg_value(arg["value"], bindings, _evaluate_value(arg["value"], bindings)))
+        resolved = _resolve_arg_value(arg["value"], bindings, _evaluate_value(arg["value"], bindings))
+        param = spec&.dig("params", name)
+        if OSC_EFFECT_CALL.equal?(resolved) && param
+          case param["type"]
+          when "string"
+            _throw(
+              "String parameter '#{name}' requires a quoted string literal, got Call",
+              arg.dig("value", "loc") || arg["loc"] || call["loc"],
+              "S001",
+            )
+          when "bool", "boolean"
+            bindings.diagnostics << {
+              "code" => "S002", "severity" => "warning",
+              "message" => "Argument out of range for '#{name}' in #{call['name']}()",
+            }.freeze
+            resolved = param.key?("default") ? (param["default"] ? true : false) : false
+          when "member", "enum"
+            resolved = param["default"] if param.key?("default")
+          else
+            if param.key?("default") && %w[float int palette color vec4 vec3 vec2 mat3].include?(param["type"])
+              bindings.diagnostics << {
+                "code" => "S002", "severity" => "warning",
+                "message" => "Argument out of range for '#{name}' in #{call['name']}()",
+              }.freeze
+              resolved = param["default"]
+            end
+          end
+        end
+        order_index = spec ? (spec["paramOrder"].index(name) || -1) : 0
+        diagnostic_groups << [order_index, bindings.diagnostics.slice!(diagnostic_start..)]
+        arg.merge("value" => resolved)
       end
+      diagnostic_groups.each_with_index
+                       .sort_by { |(index, _), position| [index, position] }
+                       .each { |(_, entries), _position| bindings.diagnostics.push(*entries) }
+      resolved_args
     end
 
     def self._merge_args(stored, call)
@@ -1094,9 +1310,12 @@ module NoisemakerCpu
 
       positional, named = (stored["args"] + call["args"]).partition { |arg| arg["name"].nil? }
       named = named.to_h { |arg| [arg["name"], arg] }
+      written_mixed = stored["argMode"] == "mixed" || call["argMode"] == "mixed"
       merged = call.merge("name" => stored["name"], "args" => positional + named.values,
-                          "argMode" => positional.empty? ? "named" : "merged")
-      if !positional.empty? && stored["args"].any? { |arg| arg["name"] && !%w[_id _skip].include?(arg["name"]) }
+                          "argMode" => positional.empty? ? "named" : (written_mixed ? "mixed" : "merged"))
+      # A parameter bound before a positional colour limits it to its indexed
+      # slot. Metadata binds no slot, and later keywords override only their slot.
+      if !written_mixed && !positional.empty? && stored["args"].any? { |arg| arg["name"] && !%w[_id _skip].include?(arg["name"]) }
         merged["colorSplatLimit"] = stored["colorSplatLimit"] || stored["args"].count { |arg| arg["name"].nil? }
       end
       merged
@@ -1200,8 +1419,59 @@ module NoisemakerCpu
       nil
     end
 
+    # Mixed positional/named calls bind keywords to their own slots and
+    # positionals to the remaining unclaimed slots left to right (upstream
+    # effectArguments' mixed branch). Excess positionals warn and bind nothing.
+    def self._mixed_effect_arguments(call, spec, bindings)
+      positional, named = call["args"].partition { |arg| arg["name"].nil? }
+      param_order = spec["paramOrder"]
+      param_set = param_order.to_set
+      named_by_canonical = {}
+      extra_named = []
+      named.each do |arg|
+        canonical = spec.dig("paramAliases", arg["name"]) || arg["name"]
+        unless param_set.include?(canonical)
+          extra_named << arg
+          next
+        end
+        (named_by_canonical[canonical] ||= []) << arg
+      end
+      bound = []
+      pos_cursor = 0
+      splat_values = nil
+      splat_arg = nil
+      param_order.each_with_index do |param_name, index|
+        from_keyword = named_by_canonical.key?(param_name)
+        if pos_cursor < positional.length && param_name == "r" &&
+           spec.dig("params", "r", "type") != "color" &&
+           param_order[index + 1] == "g" && param_order[index + 2] == "b"
+          color = _bound_expression(positional[pos_cursor]["value"], bindings)
+          if color.is_a?(HexColor)
+            splat_arg = positional[pos_cursor]
+            pos_cursor += 1
+            splat_values = { "r" => color[0], "g" => color[1], "b" => color[2] }
+          end
+        end
+        if from_keyword
+          bound.push(*named_by_canonical[param_name])
+        elsif splat_values&.key?(param_name)
+          bound << splat_arg.merge("name" => param_name, "value" => splat_values[param_name])
+        elsif pos_cursor < positional.length
+          bound << positional[pos_cursor].merge("name" => param_name)
+          pos_cursor += 1
+        end
+      end
+      if pos_cursor < positional.length
+        warn "Too many positional arguments for #{call['name']}(): '#{call['name']}' takes #{param_order.length}"
+      end
+      bound.push(*extra_named)
+      bound
+    end
+
     def self._effect_arguments(call, spec, bindings)
       names = spec["paramOrder"]
+      return _mixed_effect_arguments(call, spec, bindings) if call["argMode"] == "mixed"
+
       positional, named = call["args"].partition { |arg| arg["name"].nil? }
       if positional.length > names.length
         warn "Too many positional arguments for #{call['name']}(): '#{call['name']}' takes #{names.length}"
@@ -1596,7 +1866,8 @@ module NoisemakerCpu
         _throw("No render surface specified and no write() found - add render(oN) or write(oN)", ast["loc"])
       end
 
-      { "search" => ast["search"].dup, "chains" => chains, "render_surface" => render_surface }
+      { "search" => ast["search"].dup, "chains" => chains, "render_surface" => render_surface,
+        "diagnostics" => bindings.diagnostics.dup.each(&:freeze).freeze }
     end
 
     # Upstream `let x = noise` makes `x` an alias of the effect function, and

@@ -158,9 +158,9 @@ class TestDsl < Minitest::Test
     assert_match(/Generator chain must end with write/, msg)
   end
 
-  def test_error_cannot_mix_positional_and_named_arguments
-    msg = err_str { D.parse_dsl("search synth\nnoise(4, seed: 2).write(o0)") }
-    assert_match(/Cannot mix positional and named arguments/, msg)
+  def test_compile_accepts_mixed_positional_and_named_arguments
+    plan = D.compile_dsl("search synth\nnoise(4, seed: 2).write(o0)\nrender(o0)", EFFECTS)
+    assert_equal({ "type" => 4, "seed" => 2 }, plan["chains"][0]["steps"][0]["params"])
   end
 
   def test_error_surface_reference_out_of_range
