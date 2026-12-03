@@ -214,6 +214,13 @@ if [ -n "${NM_CHANGED_FILES:-}" ]; then
     case "$f" in
       test/test_*.rb) selected="$selected $f" ;;
       scripts/test|scripts/parity-summary|scripts/parity-summary.rb) : ;;
+      scripts/oracle-lock.json|scripts/oracle.rb)
+        # The oracle lock is exercised through scripts/oracle.rb: select the
+        # test files that require it instead of matching the bare stem.
+        for t in $suite_files; do
+          grep -qE 'require_relative "\.\./scripts/oracle"|NoisemakerOracle' "$t" 2>/dev/null && selected="$selected $t"
+        done
+        ;;
       *)
         stem=$(basename "$f"); stem=${stem%.*}
         [ -n "$stem" ] || continue
