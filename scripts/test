@@ -215,8 +215,7 @@ if [ -n "${NM_CHANGED_FILES:-}" ]; then
       test/test_*.rb) selected="$selected $f" ;;
       scripts/test|scripts/parity-summary|scripts/parity-summary.rb) : ;;
       scripts/oracle-lock.json|scripts/oracle.rb)
-        # The oracle lock is exercised through scripts/oracle.rb: select the
-        # test files that require it instead of matching the bare stem.
+        oracle_scope=1
         for t in $suite_files; do
           grep -qE 'require_relative "\.\./scripts/oracle"|NoisemakerOracle' "$t" 2>/dev/null && selected="$selected $t"
         done
@@ -232,8 +231,19 @@ if [ -n "${NM_CHANGED_FILES:-}" ]; then
   done
   suite_files=$(printf '%s\n' $selected | sort -u)
 fi
+if [ "${oracle_scope:-0}" = "1" ]; then
+  if [ ! -f "${NOISEMAKER_CPU_DIR:-/nonexistent}/bin/noisemaker-cpu.js" ]; then
+    ORACLE_PROBE_LOG=$(mktemp "${TMPDIR:-/tmp}/noisemaker-oracle-probe.XXXXXX")
+    if ./scripts/parity-summary classicNoisedeck/bitEffects >"$ORACLE_PROBE_LOG" 2>&1; then
+      PROBE_DIR=$(sed -n 's/^scripts\/parity-summary: using provisioned oracle at //p' "$ORACLE_PROBE_LOG" | tail -1)
+      [ -n "$PROBE_DIR" ] && export NOISEMAKER_CPU_DIR="$PROBE_DIR"
+    fi
+    rm -f "$ORACLE_PROBE_LOG"
+  fi
+  export NOISEMAKER_REQUIRE_ORACLE=1
+fi
 slow_files=""
-for slow in test/test_dsl_float_choices.rb test/test_dsl_nonfinite_params.rb; do
+for slow in test/test_dsl_float_choices.rb test/test_dsl_nonfinite_params.rb test/test_simulation_effects.rb; do
   printf '%s\n' $suite_files | grep -Fxq "$slow" && slow_files="$slow_files $slow"
 done
 # Changed-path shard split: when NM_SHARD_INDEX/NM_SHARD_COUNT
@@ -277,7 +287,7 @@ if [ "$shard_n" -lt 1 ]; then shard_n=1; fi
 if [ "$shard_n" -gt 6 ]; then shard_n=6; fi
 shard_dir=$(mktemp -d "${TMPDIR:-/tmp}/noisemaker-suite-shards.XXXXXX")
 index=0
-for file in $(printf '%s\n' $suite_files | grep -vE '^test/(test_dsl_float_choices|test_dsl_nonfinite_params)\.rb$' || true); do
+for file in $(printf '%s\n' $suite_files | grep -vE '^test/(test_dsl_float_choices|test_dsl_nonfinite_params|test_simulation_effects)\.rb$' || true); do
   printf '%s\n' "$file" >> "$shard_dir/group.$((index % shard_n)).list"
   index=$((index + 1))
 done
@@ -388,10 +398,7 @@ if [ -z "${PARITY_PID:-}" ]; then
     tail -n 2 "$PARITY_LOG" >&2
     rm -f "$PARITY_LOG"
   elif [ -n "${NM_SHARD_COUNT:-}" ] && [ -n "${NM_SHARD_INDEX:-}" ]; then
-    PARITY_LOG=$(mktemp "${TMPDIR:-/tmp}/noisemaker-parity-gate.XXXXXX")
-    ./scripts/parity-summary --shard="$NM_SHARD_INDEX/$NM_SHARD_COUNT" >"$PARITY_LOG" 2>&1 || { cat "$PARITY_LOG" >&2; rm -f "$PARITY_LOG"; exit 1; }
-    tail -n 2 "$PARITY_LOG" >&2
-    rm -f "$PARITY_LOG"
+    echo "scripts/test: changed-path shard active; the whole-port parity gate runs in the exact-source pass" >&2
   else
     echo "scripts/test: changed-path scope active; the whole-port parity gate runs in the exact-source pass" >&2
   fi

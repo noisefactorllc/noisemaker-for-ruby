@@ -11,6 +11,14 @@ require_relative "../lib/noisemaker_cpu/renderer"
 
 class TestSimulationEffects < Minitest::Test
   include NoisemakerOracle::Tests
+  TEST_FILE_SHARD = ENV["NOISEMAKER_TEST_FILE_SHARD"]
+
+  def self.runnable_methods
+    methods = super.sort
+    return methods unless TEST_FILE_SHARD
+    index, total = TEST_FILE_SHARD.split("/").map(&:to_i)
+    methods.each_with_index.select { |_m, i| i % total == index }.map(&:first)
+  end
   CPU_DIR = ENV["NOISEMAKER_CPU_DIR"] || File.expand_path("../../noisemaker-for-cpu", __dir__)
   CPU_CLI = File.join(CPU_DIR, "bin", "noisemaker-cpu.js")
 
