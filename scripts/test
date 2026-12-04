@@ -248,6 +248,8 @@ if [ -n "${NM_CHANGED_FILES:-}" ]; then
         oracle_scope=1
         for t in $suite_files; do
           grep -qE 'require_relative "\.\./scripts/oracle"|NoisemakerOracle' "$t" 2>/dev/null || continue
+          # Kernel tokens narrow the selection only when a kernel changed;
+          # a lock-only change still runs every test that requires the oracle.
           keep=1
           for pattern in $changed_kernel_tokens; do
             keep=0
