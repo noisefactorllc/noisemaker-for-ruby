@@ -257,6 +257,85 @@ module NoisemakerCpu
 
           return adapted
         end
+        if effect_id == "filter/chrome" && source.include?("vec2 dirPx =")
+          # Metal lowers `smoothness / 100.0` to float32 reciprocal
+          # multiplication `float(smoothness) * float(1.0 / 100.0)` (the
+          # source authority's compile-glsl.js adaptCanonicalSource). At
+          # smoothness=40 this produces radius=6.9999995 (6 taps instead of
+          # 7); verified across neighboring smoothness values on Apple M4
+          # ANGLE Metal.
+          ratio = "mix(1.0, 16.0, smoothness / 100.0)"
+          raise "filter/chrome blur radius source changed" unless source.include?(ratio)
+
+          source = source.sub(ratio, "mix(1.0, 16.0, float(float(smoothness) * float(1.0 / 100.0)))")
+        end
+        if effect_id == "filter/rotate"
+          # Metal folds the constant factor `TAU * float(1.0 / 360.0)` before
+          # multiplying `-angle` (adaptCanonicalSource); the rotate2D cos/sin
+          # and matrix multiply then route through the Metal lowering (the
+          # factorySource stage, mirrored as a post-emit rewrite in
+          # build_staged below).
+          rad_expr = "rotate2D(-angle * TAU / 360.0)"
+          raise "filter/rotate angle expression changed" unless source.include?(rad_expr)
+
+          source = source.sub(rad_expr, "rotate2D(float(-angle * float(TAU * float(1.0 / 360.0))))")
+        end
+        if effect_id == "synth/noise"
+          # Match Apple Metal float32 lowering in simplex noise
+          # (adaptCanonicalSource): round `uv - i` and `p * TAU` to float32,
+          # and hoist the octave base x coordinate
+          # `float(float(st.x * freq.x) + s)` across inlined RGB simplex calls
+          # while keeping a single simplex body so the vector-write corpus
+          # stays unchanged.
+          simplex_x0 = "vec2 x0 = uv - i + dot(i, C.xx);"
+          periodic = "return map(cos(p * TAU), -1.0, 1.0, 0.0, 1.0);"
+          octave = [
+            "vec3 generate_octave(vec2 st, vec2 freq, float s, float blend, float layer) {",
+            "    vec3 color = vec3(0.0);",
+            "    color.r = value(st, freq, s, blend);",
+            "    color.g = value(st, freq, s + 10.0, blend);",
+            "    color.b = value(st, freq, s + 20.0, blend);",
+            "    return color;",
+            "}",
+          ].join("\n")
+          simplex_match = source.match(/float simplexValue\(vec2 st, vec2 freq, float s, float blend\) \{.*?\n\}/m)
+          simplex_uv = "    vec2 uv = st * freq;\n    uv.x += s;"
+          if simplex_match.nil? || !simplex_match[0].include?(simplex_x0) ||
+             !simplex_match[0].include?(simplex_uv) || !source.include?(periodic) || !source.include?(octave)
+            raise "synth/noise simplex/octave source changed"
+          end
+
+          simplex_body = simplex_match[0]
+          simplex_with_uv_x = simplex_body
+            .sub("float simplexValue(vec2 st, vec2 freq, float s, float blend) {",
+                 "float simplexValueWithUvX(vec2 st, vec2 freq, float uvX, float blend) {")
+            .sub(simplex_uv, "    vec2 uv = vec2(uvX, float(st.y * freq.y));")
+            .sub(simplex_x0, "vec2 x0 = vec2(float(uv.x - i.x), float(uv.y - i.y)) + dot(i, C.xx);")
+          simplex_wrapper = [
+            "float simplexValue(vec2 st, vec2 freq, float s, float blend) {",
+            "    return simplexValueWithUvX(st, freq, float(float(st.x * freq.x) + s), blend);",
+            "}",
+          ].join("\n")
+          source = source
+            .sub(simplex_body, "#{simplex_with_uv_x}\n#{simplex_wrapper}")
+            .sub(periodic, "return map(cos(float(p * TAU)), -1.0, 1.0, 0.0, 1.0);")
+            .sub(octave, [
+              "vec3 generate_octave(vec2 st, vec2 freq, float s, float blend, float layer) {",
+              "    vec3 color = vec3(0.0);",
+              "    if (NOISE_TYPE == 10) {",
+              "        float baseX = float(float(st.x * freq.x) + s);",
+              "        color.r = simplexValueWithUvX(st, freq, baseX, blend);",
+              "        color.g = simplexValueWithUvX(st, freq, float(baseX + 10.0), blend);",
+              "        color.b = simplexValueWithUvX(st, freq, float(baseX + 20.0), blend);",
+              "        return color;",
+              "    }",
+              "    color.r = value(st, freq, s, blend);",
+              "    color.g = value(st, freq, s + 10.0, blend);",
+              "    color.b = value(st, freq, s + 20.0, blend);",
+              "    return color;",
+              "}",
+            ].join("\n"))
+        end
         if effect_id == "synth/curl"
           # The oracle's adaptCanonicalSource rewrites this line so the
           # whole-vector reassign decomposes into per-component scalar tanh
@@ -547,6 +626,21 @@ module NoisemakerCpu
                   # NaN-vs-NaN → false), kept scalar-exact.
                   ruby_src = ruby_src.gsub(q1, "voxel = rt.assign_swizzle(voxel, 'x', rt.scalar_vec_coerce('+', rt.swizzle(voxel, 'x'), step, 1))") if ruby_src.include?(q1)
                   ruby_src = ruby_src.gsub(q2, "lastNormal[0] = rt.scalar_vec_coerce('-', rt.f(0), step, 1)") if ruby_src.include?(q2)
+                end
+                if eid == "filter/rotate"
+                  # The source authority's factorySource routes filter/rotate's
+                  # rotate2D cos/sin through the Apple M4 Metal trig lowering
+                  # and applies its matrix with metalRotateMat2Vec2's FMA
+                  # schedule (glsl-runtime.js). The transpiler cannot see that
+                  # route from the GLSL, so rewrite the three call sites it
+                  # emits (Runtime#metal_cos/metal_sin/metal_rotate_mat2_vec2).
+                  raise "rotate cos site not found in generated #{key}" unless
+                    ruby_src.gsub!(/c = rt\.component_wise\('cos', angle\)/, "c = rt.metal_cos(angle)")
+                  raise "rotate sin site not found in generated #{key}" unless
+                    ruby_src.gsub!(/s = rt\.component_wise\('sin', angle\)/, "s = rt.metal_sin(angle)")
+                  raise "rotate matrix site not found in generated #{key}" unless
+                    ruby_src.gsub!(/rt\.matrix_mult_assign\(uv, (rotate2D__float\.call\(.*?\)), uv, 2\)/,
+                                   "rt.metal_rotate_mat2_vec2(\\1, uv)")
                 end
                 # The oracle's blend-ternary quirk (the generator dropped the
                 # assignment in `outRGB = outAlpha > 0.0 ? outRGB_pre / outAlpha

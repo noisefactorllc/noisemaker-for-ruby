@@ -14,8 +14,8 @@ run_pixel = lambda do |ctx, out|
   g['TAU'] = rt.f(6.2831854820251465)
   rotate2D__float = lambda do |angle|
     c = nil; s = nil
-    c = rt.component_wise('cos', angle)
-    s = rt.component_wise('sin', angle)
+    c = rt.metal_cos(angle)
+    s = rt.metal_sin(angle)
     return rt.construct(4, c, rt.unary('-', s), s, c)
   end
   main__void = lambda do
@@ -30,7 +30,7 @@ run_pixel = lambda do |ctx, out|
     center = rt.construct(2, rt.f(0.5))
     uv[0] = rt.f32(rt.binary('-', uv[0], center[0], 1, 'float')); uv[1] = rt.f32(rt.binary('-', uv[1], center[1], 1, 'float'))
     uv = rt.assign_swizzle(uv, 'x', rt.binary_raw('*', rt.swizzle(uv, 'x'), aspect, 1, 'float'))
-    rt.matrix_mult_assign(uv, rotate2D__float.call(rt.binary('/', rt.binary('*', rt.unary('-', angle), g['TAU'], 1, 'float'), rt.f(360), 1, 'float')), uv, 2)
+    rt.metal_rotate_mat2_vec2(rotate2D__float.call(rt.construct(1, rt.binary('*', rt.unary('-', angle), rt.construct(1, rt.binary('*', g['TAU'], rt.construct(1, rt.f(0.0027777778450399637)), 1, 'float')), 1, 'float'))), uv)
     uv = rt.assign_swizzle(uv, 'x', rt.binary_raw('/', rt.swizzle(uv, 'x'), aspect, 1, 'float'))
     uv[0] = rt.f32(rt.binary('+', uv[0], center[0], 1, 'float')); uv[1] = rt.f32(rt.binary('+', uv[1], center[1], 1, 'float'))
     if rt.bool(rt.binary('==', _u_wrap, rt.i(0)))

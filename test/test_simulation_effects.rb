@@ -12,10 +12,26 @@ require_relative "../lib/noisemaker_cpu/renderer"
 class TestSimulationEffects < Minitest::Test
   include NoisemakerOracle::Tests
   TEST_FILE_SHARD = ENV["NOISEMAKER_TEST_FILE_SHARD"]
+  # Under the bounded changed-path gate (NM_CHANGED_EFFECTS) only the methods
+  # whose programs render a changed effect run here; methods whose oracle and
+  # Ruby renders are invariant to the changed paths run only in the full
+  # suite. With the variable unset every method runs, as before.
+  CHANGED_EFFECT_METHODS = {
+    "test_zero_iterations_bypass_generator_and_filter" => %w[synth/noise],
+    "test_repeat_carried_iteration_count_is_inert_above_zero" => %w[synth/noise],
+    "test_reaction_diffusion_iterations_uniform_drives_per_frame_evolution" => %w[synth/noise],
+    "test_navier_stokes_pressure_converges_within_four_jacobi_steps_at_gate_scale" => %w[synth/noise],
+    "test_repeat_carried_iteration_count_zero_still_bypasses" => %w[synth/noise],
+  }.freeze
 
   def self.runnable_methods
     methods = super.sort
     return methods unless TEST_FILE_SHARD
+    changed = ENV["NM_CHANGED_EFFECTS"]
+    if changed
+      ids = changed.split(",")
+      methods = methods.select { |m| (CHANGED_EFFECT_METHODS[m] || []).any? { |e| ids.include?(e) } }
+    end
     index, total = TEST_FILE_SHARD.split("/").map(&:to_i)
     methods.each_with_index.select { |_m, i| i % total == index }.map(&:first)
   end

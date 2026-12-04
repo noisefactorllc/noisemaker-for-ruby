@@ -13,7 +13,7 @@ run_pixel = lambda do |ctx, out|
     __hoistv1 = nil; _for0_first = nil; dirPx = nil; fTaps = nil; i = nil; o = nil; radius = nil; sigma = nil; sum = nil; uv = nil; w = nil; wsum = nil
     uv = rt.construct(2, rt.fdiv(rt.swizzle(ctx.frag_coord, 'xy'), _u_resolution))
     dirPx = rt.construct(2, rt.f(1), rt.f(0))
-    radius = rt.component_wise('mix', rt.f(1), rt.f(16), rt.binary('/', _u_smoothness, rt.f(100), 1, 'float'))
+    radius = rt.component_wise('mix', rt.f(1), rt.f(16), rt.construct(1, rt.binary('*', rt.construct(1, _u_smoothness), rt.construct(1, rt.f(0.0099999997764825821)), 1, 'float')))
     sigma = rt.component_wise('max', rt.binary('*', radius, rt.f(0.5), 1, 'float'), rt.f(0.0010000000474974513))
     fTaps = rt.component_wise('min', radius, rt.f(32))
     sum = rt.texture(_u_inputTex, uv)

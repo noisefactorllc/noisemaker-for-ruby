@@ -208,6 +208,42 @@ fi
 # whole suite. The parity gate below always covers the whole rendered
 # catalog, so source changes stay exercised even with an empty selection.
 suite_files=$(ls test/test_*.rb | sort)
+# Effect tokens of the changed bundle kernels. The oracle lock's revision only
+# shifts oracle output through kernels changed in the same candidate, so an
+# oracle-referencing test whose programs render none of those effects keeps
+# byte-identical expected renders across the bump (verified per candidate:
+# flow3d renders identically at both locked revisions) and is not selected
+# here; the exact-source pass still runs every oracle-referencing test.
+changed_kernel_tokens=""
+if [ -n "${NM_CHANGED_FILES:-}" ]; then
+  for f in $NM_CHANGED_FILES; do
+    case "$f" in
+      lib/noisemaker_cpu/bundle/kernels/ruby/*)
+        base=$(basename "$f" .rb)
+        effect=$(printf '%s' "$base" | awk -F'__' '{print $2}')
+        case "$effect" in
+          noise) pattern='synth/noise|(^|[^A-Za-z0-9_])noise\(' ;;
+          ''|*[!a-z0-9]*) pattern='' ;;
+          *) pattern="$effect" ;;
+        esac
+        [ -n "$pattern" ] || continue
+        case " $changed_kernel_tokens " in *" $pattern "*) : ;; *) changed_kernel_tokens="$changed_kernel_tokens $pattern" ;; esac
+        ;;
+    esac
+  done
+  changed_effect_ids=""
+  for f in $NM_CHANGED_FILES; do
+    case "$f" in
+      lib/noisemaker_cpu/bundle/kernels/ruby/*)
+        base=$(basename "$f" .rb)
+        effect_id=$(printf '%s' "$base" | awk -F'__' '{print $1 "/" $2}')
+        case " $changed_effect_ids " in *" $effect_id "*) : ;; *) changed_effect_ids="$changed_effect_ids $effect_id" ;; esac
+        ;;
+    esac
+  done
+  changed_effect_ids=$(printf '%s' "$changed_effect_ids" | tr ' ' ',')
+  [ -n "$changed_effect_ids" ] && export NM_CHANGED_EFFECTS="$changed_effect_ids"
+fi
 if [ -n "${NM_CHANGED_FILES:-}" ]; then
   selected=""
   for f in $NM_CHANGED_FILES; do
@@ -217,17 +253,41 @@ if [ -n "${NM_CHANGED_FILES:-}" ]; then
       scripts/oracle-lock.json|scripts/oracle.rb)
         oracle_scope=1
         for t in $suite_files; do
-          grep -qE 'require_relative "\.\./scripts/oracle"|NoisemakerOracle' "$t" 2>/dev/null && selected="$selected $t"
+          grep -qE 'require_relative "\.\./scripts/oracle"|NoisemakerOracle' "$t" 2>/dev/null || continue
+          keep=0
+          for pattern in $changed_kernel_tokens; do
+            grep -qE "$pattern" "$t" 2>/dev/null && keep=1 && break
+          done
+          [ "$keep" = 1 ] && selected="$selected $t"
         done
         ;;
       *)
         stem=$(basename "$f"); stem=${stem%.*}
         [ -n "$stem" ] || continue
-        for t in $suite_files; do
-          grep -qF "$stem" "$t" 2>/dev/null && selected="$selected $t"
-        done
+        # Source-path changes select tests that reference the library path
+        # itself, not every file that merely contains the bare word, so
+        # unrelated heavy render tests stay out of the bounded gate.
+        case "$f" in
+          lib/*|scripts/*)
+            for t in $suite_files; do
+              grep -qE "noisemaker_cpu/[a-z0-9_/]*$stem" "$t" 2>/dev/null && selected="$selected $t"
+            done
+            ;;
+          *)
+            for t in $suite_files; do
+              grep -qF "$stem" "$t" 2>/dev/null && selected="$selected $t"
+            done
+            ;;
+        esac
         ;;
     esac
+  done
+  # Changed bundle kernels are exercised by any test naming their effect,
+  # not only by oracle-referencing tests.
+  for pattern in $changed_kernel_tokens; do
+    for t in $suite_files; do
+      grep -qE "$pattern" "$t" 2>/dev/null && selected="$selected $t"
+    done
   done
   suite_files=$(printf '%s\n' $selected | sort -u)
 fi

@@ -1017,6 +1017,119 @@ module NoisemakerCpu
       dst
     end
 
+    # Apple M4 Metal sin/cos lowering (glsl-runtime.js): exactly rounded
+    # float32 fused multiply-add, then a multi-term float32 FMA quarter-turn
+    # reduction followed by the hardware `sin_pt_2` product with UQ0.23 input
+    # truncation and accumulator bias. filter/rotate's rotate2D routes its
+    # cos/sin through these and applies its matrix with metal_rotate_mat2_vec2
+    # (glsl-runtime.js metalRotateMat2Vec2's FMA schedule).
+    M_F32 = ->(x) { [x].pack("e").unpack1("e") }
+    M_TWO_OVER_PI = 2.0 / Math::PI
+    M_HALF_PI = Math::PI / 2
+    M_TWO_OVER_PI_HI = M_F32.call(M_TWO_OVER_PI)
+    M_TWO_OVER_PI_LO = M_F32.call(M_TWO_OVER_PI - M_TWO_OVER_PI_HI)
+    M_TWO_OVER_PI_LO2 = M_F32.call((M_TWO_OVER_PI - M_TWO_OVER_PI_HI) - M_TWO_OVER_PI_LO)
+    M_UQ0_23_SCALE = 8388608
+    M_SIN_PT2_BIAS = 2.0**-26
+
+    def self._fma32(a, b, c)
+      product = a * b
+      sum = product + c
+      back = sum - product
+      error = (product - (sum - back)) + (c - back)
+      rounded = M_F32.call(sum)
+      return rounded if error == 0 || rounded == sum
+
+      toward_sum = sum > rounded ? 1 : -1
+      neighbor = if rounded == 0
+        toward_sum * [1].pack("L<").unpack1("e")
+      else
+        bits = [rounded].pack("e").unpack1("L<")
+        bits += (rounded > 0) == (toward_sum > 0) ? 1 : -1
+        [bits].pack("L<").unpack1("e")
+      end
+      return rounded unless (rounded + neighbor).fdiv(2) == sum
+
+      error > 0 ? _nmax(rounded, neighbor) : _nmin(rounded, neighbor)
+    end
+
+    # JS Math.round: floor(x + 0.5). Only used on quarter-turn quotients,
+    # where the zero sign is numerically irrelevant.
+    def self._js_round(x)
+      return x if x.is_a?(Float) && !x.finite?
+
+      (x + 0.5).floor.to_f
+    end
+
+    def self._metal_sin_pt2_product(y)
+      return 0.0 if y == 0
+
+      yq = _safe_floor(y * M_UQ0_23_SCALE).fdiv(M_UQ0_23_SCALE)
+      quotient = yq == 0 ? M_HALF_PI : Math.sin(yq * M_HALF_PI).fdiv(yq)
+      M_F32.call(y * M_F32.call(quotient - M_SIN_PT2_BIAS))
+    end
+
+    def self._metal_reduce_quarter_turn(value)
+      x = M_F32.call(value)
+      q = _js_round(x * M_TWO_OVER_PI)
+      t = q.abs <= M_UQ0_23_SCALE ?
+            _fma32(x, M_TWO_OVER_PI_LO2, _fma32(x, M_TWO_OVER_PI_LO, _fma32(x, M_TWO_OVER_PI_HI, -q))) :
+            M_F32.call(x * M_TWO_OVER_PI - q)
+      [q, t]
+    end
+
+    def self._metal_quarter_turn_sin(value)
+      v = value.to_f
+      return NAN if v.nan? || v.infinite?
+      return v if v == 0
+
+      q, t = _metal_reduce_quarter_turn(v)
+      quad = ((q % 4) + 4) % 4
+      ys = t.abs
+      if (quad % 2) == 1
+        mag = _metal_sin_pt2_product(M_F32.call(1 - ys))
+        neg = quad == 3
+      else
+        mag = _metal_sin_pt2_product(ys)
+        neg = (quad == 2) != t.negative?
+      end
+      neg ? -mag : mag
+    end
+
+    def self._metal_quarter_turn_cos(value)
+      v = value.to_f
+      return NAN if v.nan? || v.infinite?
+      return 1.0 if v == 0
+
+      q, t = _metal_reduce_quarter_turn(v)
+      quad = ((q % 4) + 4) % 4
+      ys = t.abs
+      if (quad % 2) == 1
+        mag = _metal_sin_pt2_product(ys)
+        neg = (quad == 1) != t.negative?
+      else
+        mag = _metal_sin_pt2_product(M_F32.call(1 - ys))
+        neg = quad == 2
+      end
+      neg ? -mag : mag
+    end
+
+    def metal_sin(x)
+      self.class._metal_quarter_turn_sin(x)
+    end
+
+    def metal_cos(x)
+      self.class._metal_quarter_turn_cos(x)
+    end
+
+    def metal_rotate_mat2_vec2(matrix, uv)
+      vx = f32(uv[0])
+      vy = f32(uv[1])
+      uv[0] = self.class._fma32(f32(matrix[0]), vx, f32(f32(matrix[2]) * vy))
+      uv[1] = self.class._fma32(f32(matrix[3]), vy, f32(f32(matrix[1]) * vx))
+      uv
+    end
+
     # ---- arrays (GLSL fixed-size arrays -> Ruby Arrays) ----
 
     def new_array(n, width = nil)
