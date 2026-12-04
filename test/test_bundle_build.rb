@@ -155,8 +155,6 @@ class TestBundleBuild < Minitest::Test
   end
 
 
-  # filter/rotate (CDN 1.5.17): the pinned rot program drives the full
-  # rotate2D path that the Apple M4 Metal lowering rewrites.
   ROTATE_PARAMS = JSON.parse(<<~PARAMS)
     {"rotation": {"type": "float", "default": 45, "uniform": "rotation", "min": -180, "max": 180, "step": 0.01, "zero": 0, "ui": {"label": "rotation", "control": "slider"}}, "wrap": {"type": "int", "default": 1, "uniform": "wrap", "choices": {"mirror": 0, "repeat": 1, "clamp": 2}, "ui": {"label": "wrap", "control": "dropdown"}}, "speed": {"type": "int", "default": 0, "uniform": "speed", "min": -4, "max": 4, "zero": 0, "randMin": -2, "randMax": 2, "ui": {"label": "speed", "control": "slider"}}}
   PARAMS
@@ -246,8 +244,6 @@ class TestBundleBuild < Minitest::Test
     assert_includes installed, "rt.metal_rotate_mat2_vec2(rotate2D__float.call("
   end
 
-  # filter/chrome (CDN 1.5.17): the chBlurH blur-radius line is the site the
-  # float32 reciprocal-product rewrite targets.
   CHROME_PARAMS = JSON.parse(<<~PARAMS)
     {"detail": {"type": "float", "default": 40, "uniform": "detail", "min": 0, "max": 100, "ui": {"label": "detail", "control": "slider"}}, "smoothness": {"type": "float", "default": 40, "uniform": "smoothness", "min": 0, "max": 100, "ui": {"label": "smoothness", "control": "slider"}}, "distortion": {"type": "float", "default": 30, "uniform": "distortion", "min": 0, "max": 100, "ui": {"label": "distortion", "control": "slider"}}}
   PARAMS
@@ -319,8 +315,6 @@ class TestBundleBuild < Minitest::Test
     assert_includes installed, "rt.f(0.0099999997764825821)"
   end
 
-  # synth/noise: the simplex/octave split hoists the octave base x coordinate
-  # and rounds the uv - i difference and p * TAU to float32.
   NOISE_GLSL = <<~GLSL
     float simplexValue(vec2 st, vec2 freq, float s, float blend) {
         vec2 i = floor(st * freq);
