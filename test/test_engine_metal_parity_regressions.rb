@@ -1,11 +1,5 @@
 # frozen_string_literal: true
 
-# Port of noisemaker-for-cpu 844c43676679's test/metal-parity-regressions.test.js
-# (GAP-050 / Apple M4 Metal lowering): the runtime trig bits, filter/rotate's
-# recorded WebGL2 captures, the chrome blur-radius lowering shape, and the
-# noise-driven CRT byte delta. The cpu-side default-golden and capture-provenance
-# checks need the cpu repo's parity goldens; the whole-port parity gate covers
-# those against the pinned authority instead.
 require "digest"
 require "minitest/autorun"
 require_relative "../lib/noisemaker_cpu"

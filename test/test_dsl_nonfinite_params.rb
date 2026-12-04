@@ -55,10 +55,6 @@ class TestDslNonfiniteParams < Minitest::Test
 
   def all_programs
     programs = NON_FINITE.keys.flat_map { |value| [false, true].flat_map { |bound| case_programs(bound: bound, value: value) } }
-    # The palette3d programs (noise3d + render3d volume renders) dominate the
-    # runtime render cost by far; leading with them spreads one heavy render
-    # into each file shard's `i % total` slice instead of stacking several
-    # into the slices that the deterministic order produces.
     heavy, light = programs.partition { |entry| entry[:port_id] == "filter3d/palette3d" }
     heavy + light
   end

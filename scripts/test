@@ -208,12 +208,6 @@ fi
 # whole suite. The parity gate below always covers the whole rendered
 # catalog, so source changes stay exercised even with an empty selection.
 suite_files=$(ls test/test_*.rb | sort)
-# Effect tokens of the changed bundle kernels. The oracle lock's revision only
-# shifts oracle output through kernels changed in the same candidate, so an
-# oracle-referencing test whose programs render none of those effects keeps
-# byte-identical expected renders across the bump (verified per candidate:
-# flow3d renders identically at both locked revisions) and is not selected
-# here; the exact-source pass still runs every oracle-referencing test.
 changed_kernel_tokens=""
 if [ -n "${NM_CHANGED_FILES:-}" ]; then
   for f in $NM_CHANGED_FILES; do
@@ -242,7 +236,7 @@ if [ -n "${NM_CHANGED_FILES:-}" ]; then
     esac
   done
   changed_effect_ids=$(printf '%s' "$changed_effect_ids" | tr ' ' ',')
-  [ -n "$changed_effect_ids" ] && export NM_CHANGED_EFFECTS="$changed_effect_ids"
+  export NM_CHANGED_EFFECTS="$changed_effect_ids"
 fi
 if [ -n "${NM_CHANGED_FILES:-}" ]; then
   selected=""

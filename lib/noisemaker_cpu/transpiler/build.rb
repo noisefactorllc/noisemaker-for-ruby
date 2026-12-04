@@ -628,12 +628,6 @@ module NoisemakerCpu
                   ruby_src = ruby_src.gsub(q2, "lastNormal[0] = rt.scalar_vec_coerce('-', rt.f(0), step, 1)") if ruby_src.include?(q2)
                 end
                 if eid == "filter/rotate"
-                  # The source authority's factorySource routes filter/rotate's
-                  # rotate2D cos/sin through the Apple M4 Metal trig lowering
-                  # and applies its matrix with metalRotateMat2Vec2's FMA
-                  # schedule (glsl-runtime.js). The transpiler cannot see that
-                  # route from the GLSL, so rewrite the three call sites it
-                  # emits (Runtime#metal_cos/metal_sin/metal_rotate_mat2_vec2).
                   raise "rotate cos site not found in generated #{key}" unless
                     ruby_src.gsub!(/c = rt\.component_wise\('cos', angle\)/, "c = rt.metal_cos(angle)")
                   raise "rotate sin site not found in generated #{key}" unless
