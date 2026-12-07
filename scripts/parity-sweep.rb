@@ -42,6 +42,12 @@ require_relative "../lib/noisemaker_cpu/png"
 require_relative "../lib/noisemaker_cpu/renderer"
 require_relative "../lib/noisemaker_cpu/surface"
 
+# The sweep runs heavy cases one per bounded invocation. YJIT keeps the same
+# arithmetic and pixel results, so enable it when the interpreter provides it.
+if defined?(RubyVM::YJIT) && RubyVM::YJIT.respond_to?(:enable) && !RubyVM::YJIT.enabled?
+  RubyVM::YJIT.enable
+end
+
 cpu_dir = NoisemakerOracle::ROOT
 cli = NoisemakerOracle::CLI
 oracle_error = begin
