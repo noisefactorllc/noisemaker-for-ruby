@@ -1329,7 +1329,7 @@ module NoisemakerCpu
         received_volume = has_volume
         if domain == "volume-generator"
           if index != 0 && !(spec["iterated"] && has_volume)
-            if legacy_1x
+            if legacy_1x || spec["starter"] == false
               _throw("Generator #{effect_id} must begin a chain", call["loc"])
             end
             inline_starter = true
@@ -1349,9 +1349,9 @@ module NoisemakerCpu
           _throw("loopEnd has no matching loopBegin", call["loc"]) unless open_loop
           _throw("#{effect_id} requires a current image", call["loc"]) unless has_image
           open_loop = nil
-        elsif spec["kind"] == "generator"
+        elsif spec["kind"] == "generator" || spec["starter"] == true
           if index != 0
-            if legacy_1x
+            if legacy_1x || spec["starter"] == false
               _throw("Generator #{effect_id} must begin a chain", call["loc"])
             end
             inline_starter = true
@@ -1360,7 +1360,7 @@ module NoisemakerCpu
           end
           has_image = true
         elsif !has_image
-          requires_input_tex = (spec["passes"] || []).any? do |p|
+          requires_input_tex = spec["starter"] == false || (spec["passes"] || []).any? do |p|
             (p["inputs"] || {}).values.any? { |v| v == "inputTex" }
           end
           if requires_input_tex
@@ -1370,15 +1370,22 @@ module NoisemakerCpu
           has_image = true
         end
         params, surfaces, provided, element_id = _normalize_effect_detailed(effect_id, spec, args, bindings.seen_ids)
+        inline_surface_target = nil
         if inline_starter
           # On 2.x, an inline starter fills its first unset compatible input in
           # definition order, never overriding an explicitly authored input.
           if received_image
             target = _first_unset_input(spec, provided, ["surface"])
-            surfaces[target] = "@current" unless target.nil?
+            unless target.nil?
+              surfaces[target] = "@current"
+              inline_surface_target = target
+            end
           elsif received_volume
             target = _first_unset_input(spec, provided, ["volume"])
-            surfaces[target] = "@current" unless target.nil?
+            unless target.nil?
+              surfaces[target] = "@current"
+              inline_surface_target = target
+            end
           end
         end
         step = {
@@ -1386,8 +1393,10 @@ module NoisemakerCpu
           "effect_id" => effect_id,
           "params" => params,
           "surfaces" => surfaces,
+          "explicit_params" => provided,
           "loc" => call["loc"],
         }
+        step["inline_surface_target"] = inline_surface_target unless inline_surface_target.nil?
         step["element_id"] = element_id unless element_id.nil?
         step["inline_starter"] = true if inline_starter
         step["inline_chains"] = inline_chains unless inline_chains.empty?

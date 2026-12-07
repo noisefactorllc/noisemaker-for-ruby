@@ -1073,16 +1073,10 @@ module NoisemakerCpu
     # (imageTex/textTex/named) pass straight through. Explicit surface args
     # and inputTex-defaults win over them.
     def self._run_effect_step(step, current, surfaces, external_textures, width, height, seed, time,
-      external_inputs: nil)
-      inputs = (external_textures || {}).dup
-      bundle = _chain_bundle(current)
-      inputs["inputTex"] = bundle["image"] unless bundle["image"].nil?
-      inputs["inputTex3d"] = bundle["volume"] unless bundle["volume"].nil?
-      inputs["inputGeo"] = bundle["geometry"] unless bundle["geometry"].nil?
-      step["surfaces"].keys.sort.each do |pname|
-        surf = _resolve_surface_marker(step["surfaces"][pname], current, surfaces)
-        inputs[pname] = surf
-      end
+      external_inputs: nil, particle_surfaces: nil)
+      inputs = _iteration_step_inputs(
+        step, current, surfaces, external_textures, particle_surfaces: particle_surfaces
+      )
       render_effect(
         step["effect_id"], step["params"], inputs,
         width: width, height: height, seed: seed, time: time,
@@ -1110,19 +1104,28 @@ module NoisemakerCpu
       inputs["inputTex"] = bundle["image"] unless bundle["image"].nil?
       inputs["inputTex3d"] = bundle["volume"] unless bundle["volume"].nil?
       inputs["inputGeo"] = bundle["geometry"] unless bundle["geometry"].nil?
+      step_surfaces = step["surfaces"] || {}
+      step_surfaces.keys.sort.each do |name|
+        surface = _resolve_surface_marker(step_surfaces[name], current, surfaces)
+        inputs[name] = surface
+      end
       if particle_surfaces.is_a?(Hash) && !particle_surfaces.empty?
         params_def = (step.dig("definition", "params") || {})
+        explicit = step["explicit_params"]
+        inline_target = step["inline_surface_target"]
         %w[heightTex diffuseTex].each do |name|
           spec = params_def[name]
           next unless spec.is_a?(Hash) && spec["type"] == "surface"
           next unless particle_surfaces.key?(name)
+          next if inline_target == name
+          if explicit.is_a?(Hash)
+            next if explicit[name]
+          elsif step_surfaces.key?(name)
+            next
+          end
 
           inputs[name] = particle_surfaces[name]
         end
-      end
-      (step["surfaces"] || {}).each do |name, marker|
-        surface = _resolve_surface_marker(marker, current, surfaces)
-        inputs[name] = surface
       end
       inputs
     end
@@ -1291,10 +1294,16 @@ module NoisemakerCpu
               group, current, surfaces, external_textures, width, height, seed, time, chain_resources
             )
           else
+            particle_surfaces = nil
             group["steps"].each do |effect_step|
+              is_particle_owner = (effect_step.dig("definition", "textures") || {}).key?("global_xyz")
+              if is_particle_owner
+                particle_surfaces = _particle_forwarded_surfaces(effect_step, current, surfaces)
+              end
+              inherited = is_particle_owner ? nil : particle_surfaces
               current = _run_effect_step(
                 effect_step, current, surfaces, external_textures, width, height, seed, time,
-                external_inputs: external_inputs
+                external_inputs: external_inputs, particle_surfaces: inherited
               )
             end
           end

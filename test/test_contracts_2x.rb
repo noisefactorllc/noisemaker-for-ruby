@@ -370,7 +370,22 @@ class TestContracts2x < Minitest::Test
       "textures" => {},
       "passes" => [],
     }
-    catalog = effects.merge("synth/dualStarter" => starter_two_inputs)
+    no_inline_starter = {
+      "namespace" => "synth", "func" => "noInlineStarter", "kind" => "generator",
+      "domain" => "image", "starter" => false, "params" => {}, "paramOrder" => [],
+      "textures" => {}, "passes" => [],
+    }
+    inline_mixer = {
+      "namespace" => "mixer", "func" => "inlineMixer", "kind" => "mixer",
+      "domain" => "image", "starter" => true,
+      "params" => { "tex" => { "type" => "surface", "default" => "none" } },
+      "paramOrder" => ["tex"], "textures" => {}, "passes" => [],
+    }
+    catalog = effects.merge(
+      "synth/dualStarter" => starter_two_inputs,
+      "synth/noInlineStarter" => no_inline_starter,
+      "mixer/inlineMixer" => inline_mixer
+    )
 
     plan_first = D.compile_dsl(
       "search synth\nsolid(color: #ff0000).dualStarter().write(o0)\nrender(o0)",
@@ -380,6 +395,18 @@ class TestContracts2x < Minitest::Test
     assert_equal true, step["inline_starter"]
     assert_equal "@current", step["surfaces"]["firstTex"]
     refute step["surfaces"].key?("secondTex")
+
+    assert_raises(D::Error, "starter: false generator refused mid-chain even on 2.x") do
+      D.compile_dsl("search synth\nsolid().noInlineStarter().write(o0)\nrender(o0)", catalog)
+    end
+
+    plan_mixer = D.compile_dsl("search synth, mixer\nsolid().inlineMixer().write(o0)\nrender(o0)", catalog)
+    sm = plan_mixer["chains"][0]["steps"][1]
+    assert_equal true, sm["inline_starter"]
+    assert_equal "@current", sm["surfaces"]["tex"]
+    assert_raises(D::Error, "shaders 1 rejects starter: true mixer mid-chain") do
+      D.compile_dsl("search synth, mixer\nshaders 1\nsolid().inlineMixer().write(o0)\nrender(o0)", catalog)
+    end
 
     # When firstTex is explicitly authored, incoming image fills secondTex instead.
     plan_second = D.compile_dsl(
@@ -456,6 +483,56 @@ class TestContracts2x < Minitest::Test
     in3 = R._iteration_step_inputs(b3, nil, surfaces, nil, particle_surfaces: forwarded)
     assert_equal surf_a, in3["heightTex"]
     assert_equal surf_b, in3["diffuseTex"]
+
+    # Compiled DSL precedence: emitter forwarding overrides default: "inputTex",
+    # while explicit override and explicit `none` both take precedence.
+    surf_chain = NoisemakerCpu::Surface.new(4, 4)
+    dsl_catalog = R.meta["effects"].merge(
+      "render/testEmit" => {
+        "namespace" => "render", "func" => "testEmit", "kind" => "filter", "domain" => "image",
+        "iterated" => true, "textures" => { "global_xyz" => {} }, "passes" => [],
+        "params" => {
+          "heightTex" => { "type" => "surface", "default" => "none" },
+          "diffuseTex" => { "type" => "surface", "default" => "none" },
+        },
+        "paramOrder" => %w[heightTex diffuseTex],
+      },
+      "points/testFlow" => {
+        "namespace" => "points", "func" => "testFlow", "kind" => "filter", "domain" => "image",
+        "textures" => {}, "passes" => [],
+        "params" => {
+          "heightTex" => { "type" => "surface", "default" => "inputTex" },
+          "diffuseTex" => { "type" => "surface", "default" => "none" },
+        },
+        "paramOrder" => %w[heightTex diffuseTex],
+      }
+    )
+    plan = D.compile_dsl(
+      "search synth, render, points\n" \
+      "solid().write(o1)\nsolid().write(o2)\nsolid().write(o3)\n" \
+      "solid().testEmit(heightTex: read(o1), diffuseTex: read(o2))" \
+      ".testFlow()" \
+      ".testFlow(diffuseTex: none)" \
+      ".testFlow(heightTex: read(o3))" \
+      ".write(o0)\nrender(o0)",
+      dsl_catalog
+    )
+    steps = plan["chains"][3]["steps"].map do |st|
+      st["kind"] == "effect" ? st.merge("definition" => dsl_catalog[st["effect_id"]]) : st
+    end
+    dsl_fwd = R._particle_forwarded_surfaces(steps[1], surf_chain, surfaces)
+
+    f1 = R._iteration_step_inputs(steps[2], surf_chain, surfaces, nil, particle_surfaces: dsl_fwd)
+    assert_equal surf_a, f1["heightTex"]
+    assert_equal surf_b, f1["diffuseTex"]
+
+    f2 = R._iteration_step_inputs(steps[3], surf_chain, surfaces, nil, particle_surfaces: dsl_fwd)
+    assert_equal surf_a, f2["heightTex"]
+    assert_nil f2["diffuseTex"]
+
+    f3 = R._iteration_step_inputs(steps[4], surf_chain, surfaces, nil, particle_surfaces: dsl_fwd)
+    assert_equal surf_override, f3["heightTex"]
+    assert_equal surf_b, f3["diffuseTex"]
   end
 
   # ---- Portable v2 admission, pass normalization, and param aliases ----
