@@ -1166,7 +1166,7 @@ module NoisemakerCpu
           # Every alias hit warns, as upstream's S007 diagnostic does.
           if !arg["value"].nil? && !alias_warned.key?(supplied)
             alias_warned[supplied] = true
-            warn "param '#{supplied}' is deprecated, use '#{name}' instead. Aliases will be removed on 2027-06-01."
+            warn "param '#{supplied}' is deprecated, use '#{name}' instead. Aliases will be removed on 2028-06-01."
             unless canonical_supplied.key?(name)
               pspec = param_specs[name]
               if pspec.is_a?(Hash) && pspec["type"] == "surface"

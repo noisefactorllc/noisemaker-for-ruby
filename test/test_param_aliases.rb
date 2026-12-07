@@ -80,7 +80,7 @@ class TestParamAliases < Minitest::Test
   end
 
   def test_an_alias_hit_warns_with_the_upstream_deprecation_text
-    expected = "param 'fieldTex' is deprecated, use 'heightTex' instead. Aliases will be removed on 2027-06-01."
+    expected = "param 'fieldTex' is deprecated, use 'heightTex' instead. Aliases will be removed on 2028-06-01."
     warnings = capture_warnings do
       D._normalize_effect("points/tracer", aliased_effect, args(["fieldTex", 3]))
       D._normalize_effect("points/tracer", aliased_effect, args(["fieldTex", 3], ["heightTex", 5]))
