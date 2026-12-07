@@ -1,5 +1,5 @@
 <!-- repo-hero -->
-<a href="https://noisemaker.app/"><img src="docs/hero.jpg" alt="Noisemaker for CPU (Ruby)" width="100%"></a>
+<a href="https://noisemaker.graphics/"><img src="docs/hero.jpg" alt="Noisemaker for CPU (Ruby)" width="100%"></a>
 
 <sub>Open source from <a href="https://noisefactor.io">Noise Factor</a> &middot; <a href="https://github.com/noisefactorllc">more projects</a></sub>
 
@@ -10,7 +10,7 @@
 This is not a classic noise library. This is a new effort centered around
 software shader execution.
 
-A pure-Ruby CPU implementation of the [Noisemaker](https://noisemaker.app)
+A pure-Ruby CPU implementation of the [Noisemaker](https://noisemaker.graphics)
 shader engine — the Ruby port of [`noisemaker-for-cpu`](https://github.com/noisefactorllc/noisemaker-for-cpu),
 sibling to the [Python](https://github.com/noisefactorllc/noisemaker-for-python)
 and [Perl](https://github.com/noisefactorllc/noisemaker-for-perl) ports.
