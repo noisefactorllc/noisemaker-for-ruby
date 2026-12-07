@@ -18,6 +18,10 @@ class TestSimulationEffects < Minitest::Test
     "test_reaction_diffusion_iterations_uniform_drives_per_frame_evolution" => %w[synth/noise],
     "test_navier_stokes_pressure_converges_within_four_jacobi_steps_at_gate_scale" => %w[synth/noise],
     "test_repeat_carried_iteration_count_zero_still_bypasses" => %w[synth/noise],
+    "test_non_particle_iterated_effects_match_javascript_across_frames" => %w[
+      filter/convolutionFeedback filter/feedback filter/motionBlur filter/temporalAberration
+      synth/mnca synth/navierStokes synth/reactionDiffusion
+    ],
   }.freeze
 
   def self.runnable_methods

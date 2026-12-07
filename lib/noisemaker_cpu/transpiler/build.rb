@@ -415,10 +415,11 @@ module NoisemakerCpu
           source = adapted
         end
         if effect_id == "filter/temporalAberration" && program == "temporalAberration"
-          return source.gsub(
-            /slots\[(\d+)\]\s*=\s*\(s\.a\s*<\s*0\.5\)\s*\?\s*cur\s*:\s*s\s*;/,
-            'if (s.a >= 0.5) { slots[\1] = s; }'
-          )
+          unless source.match?(/slots\[\d+\]\s*=\s*\(s\.a\s*<\s*0\.5\)\s*\?\s*cur\s*:\s*s\s*;/)
+            raise "cannot locate filter/temporalAberration slot fallback for CPU lowering\n"
+          end
+
+          return source
         end
         source
       end

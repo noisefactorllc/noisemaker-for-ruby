@@ -494,6 +494,110 @@ class TestTranspilerPipeline < Minitest::Test
     assert_includes src, "color = rt.assign_swizzle(color, 'rgb',"
   end
 
+  def test_end_to_end_ternary_vector_assignments_write_the_target_on_every_branch
+    rt = StubRuntime.new
+    render = lambda do |glsl, uniforms|
+      out, = run_kernel(transpile(glsl), StubCtx.new(rt, uniforms: uniforms))
+      out.map { |value| rt.f32(value) }
+    end
+
+    simple = <<~GLSL
+      uniform int mode;
+      out vec4 fragColor;
+      void main() {
+        bool c = mode == 1;
+        vec3 a = vec3(1.0, 2.0, 3.0);
+        vec3 b = vec3(4.0, 5.0, 6.0);
+        vec3 outV = vec3(9.0);
+        outV = c ? a : b;
+        fragColor = vec4(outV, 1.0);
+      }
+    GLSL
+    assert_includes transpile(simple), "outV.replace(((rt.bool(c) ? (a) : (b)))"
+    assert_equal [1.0, 2.0, 3.0, 1.0], render.call(simple, { "mode" => 1 })
+    assert_equal [4.0, 5.0, 6.0, 1.0], render.call(simple, { "mode" => 0 })
+
+    chained = <<~GLSL
+      uniform int m1;
+      uniform int m2;
+      out vec4 fragColor;
+      void main() {
+        bool c1 = m1 == 1;
+        bool c2 = m2 == 1;
+        vec3 a = vec3(1.0, 2.0, 3.0);
+        vec3 b = vec3(4.0, 5.0, 6.0);
+        vec3 d = vec3(7.0, 8.0, 9.0);
+        vec3 outV = vec3(9.0);
+        outV = c1 ? a : c2 ? b : d;
+        fragColor = vec4(outV, 1.0);
+      }
+    GLSL
+    assert_equal [1.0, 2.0, 3.0, 1.0], render.call(chained, { "m1" => 1, "m2" => 0 })
+    assert_equal [4.0, 5.0, 6.0, 1.0], render.call(chained, { "m1" => 0, "m2" => 1 })
+    assert_equal [7.0, 8.0, 9.0, 1.0], render.call(chained, { "m1" => 0, "m2" => 0 })
+
+    compound = <<~GLSL
+      uniform int mode;
+      out vec4 fragColor;
+      void main() {
+        bool c = mode == 1;
+        vec3 a = vec3(10.0, 20.0, 30.0);
+        vec3 b = vec3(1.0, 1.0, 1.0);
+        vec3 outV = vec3(1.0, 2.0, 3.0);
+        outV += c ? a : b;
+        fragColor = vec4(outV, 1.0);
+      }
+    GLSL
+    assert_equal [11.0, 22.0, 33.0, 1.0], render.call(compound, { "mode" => 1 })
+    assert_equal [2.0, 3.0, 4.0, 1.0], render.call(compound, { "mode" => 0 })
+
+    indexed = <<~GLSL
+      uniform int mode;
+      out vec4 fragColor;
+      void main() {
+        bool c = mode == 1;
+        vec4 a = vec4(1.0, 2.0, 3.0, 4.0);
+        vec4 b = vec4(5.0, 6.0, 7.0, 8.0);
+        vec4 slots[2];
+        slots[1] = vec4(9.0);
+        slots[1] = c ? a : b;
+        fragColor = slots[1];
+      }
+    GLSL
+    assert_equal [1.0, 2.0, 3.0, 4.0], render.call(indexed, { "mode" => 1 })
+    assert_equal [5.0, 6.0, 7.0, 8.0], render.call(indexed, { "mode" => 0 })
+
+    grouped = <<~GLSL
+      uniform int mode;
+      out vec4 fragColor;
+      void main() {
+        bool c = mode == 1;
+        vec3 a = vec3(1.0, 2.0, 3.0);
+        vec3 b = vec3(4.0, 5.0, 6.0);
+        vec3 outV = vec3(9.0);
+        outV = (c ? a : b);
+        fragColor = vec4(outV, 1.0);
+      }
+    GLSL
+    assert_equal [1.0, 2.0, 3.0, 1.0], render.call(grouped, { "mode" => 1 })
+    assert_equal [4.0, 5.0, 6.0, 1.0], render.call(grouped, { "mode" => 0 })
+
+    nested = <<~GLSL
+      uniform int mode;
+      out vec4 fragColor;
+      void main() {
+        bool c = mode == 1;
+        vec3 a = vec3(1.0, 2.0, 3.0);
+        vec3 b = vec3(4.0, 5.0, 6.0);
+        vec4 outV = vec4(9.0);
+        outV = vec4(c ? a : b, 1.0);
+        fragColor = outV;
+      }
+    GLSL
+    assert_equal [1.0, 2.0, 3.0, 1.0], render.call(nested, { "mode" => 1 })
+    assert_equal [4.0, 5.0, 6.0, 1.0], render.call(nested, { "mode" => 0 })
+  end
+
   def test_hex_and_uint_literal_round_trip
     src = transpile(<<~GLSL)
       out vec4 fragColor;
