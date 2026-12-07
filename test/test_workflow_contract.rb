@@ -24,6 +24,10 @@ class TestWorkflowContract < Minitest::Test
   TEST_JOBS = { "export-kit.yml" => %w[test parity windows] }.freeze
   # Release, notice or dispatch jobs, by workflow, that must run only for main.
   RELEASE_JOBS = { "export-kit.yml" => %w[dispatch] }.freeze
+  # Manual-only 2.x export-kit dispatch jobs: never triggered by push or schedule,
+  # gated on refs/heads/2.x + workflow_dispatch + full test gates, and pinned to
+  # series=2.0.
+  MANUAL_2X_DISPATCH_JOBS = { "export-kit.yml" => %w[dispatch-2x] }.freeze
 
   MAIN_ONLY_CONDITIONS = [
     /github\.ref\s*==\s*'refs\/heads\/main'/,
@@ -177,14 +181,30 @@ class TestWorkflowContract < Minitest::Test
     end
   end
 
+  def test_manual_2x_dispatch_jobs_run_only_on_2x_workflow_dispatch
+    MANUAL_2X_DISPATCH_JOBS.each do |name, names|
+      conditions = self.class.jobs(name)
+      text = File.read(File.join(WORKFLOWS, name), encoding: "UTF-8")
+      names.each do |job|
+        assert conditions.key?(job), "#{name} has no job #{job}"
+        condition = conditions[job]
+        refute condition.include?("||"), "#{name} job #{job} condition has alternative: #{condition}"
+        assert_match(/github\.event_name\s*==\s*'workflow_dispatch'/, condition)
+        assert_match(/github\.ref\s*==\s*'refs\/heads\/2\.x'/, condition)
+        assert_includes text, "needs: [test, parity, windows]"
+        assert_includes text, "-f series=2.0"
+      end
+    end
+  end
+
   def test_the_contract_reader_finds_every_workflow_trigger_and_job
     (TEST_JOBS.keys | RELEASE_JOBS.keys).each do |name|
       refute_empty self.class.triggers(name), "no triggers read from #{name}"
       found = self.class.jobs(name).keys
       refute_empty found, "no jobs read from #{name}"
-      # Every job is named as a test job or a release job, so none escapes
-      # the contract.
-      listed = TEST_JOBS.fetch(name, []) + RELEASE_JOBS.fetch(name, [])
+      # Every job is named as a test job, a release job, or a manual 2.x
+      # dispatch job, so none escapes the contract.
+      listed = TEST_JOBS.fetch(name, []) + RELEASE_JOBS.fetch(name, []) + MANUAL_2X_DISPATCH_JOBS.fetch(name, [])
       assert_equal listed.sort, found.sort, "#{name} has a job the contract does not name"
     end
     assert self.class.triggers("export-kit.yml").key?("push")

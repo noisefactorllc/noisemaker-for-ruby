@@ -12,6 +12,7 @@ class TestExportKit < Minitest::Test
     config_path = File.expand_path("../export-kit/kit.config.json", __dir__)
     assert File.exist?(config_path), "export-kit/kit.config.json must exist"
     config = JSON.parse(File.binread(config_path))
+    assert_equal "2.0", config["series"], "2.x branch must declare export-kit series 2.0"
 
     metadata_rel = config.dig("compat", "fromBundleMetadata")
     assert metadata_rel, "compat.fromBundleMetadata must be configured"
