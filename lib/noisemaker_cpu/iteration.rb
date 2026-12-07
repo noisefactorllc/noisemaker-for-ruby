@@ -9,6 +9,33 @@ module NoisemakerCpu
       name.is_a?(String) && PARTICLE_STATE_PATTERN.match?(name)
     end
 
+    # Look up a declared cooperating-group entry covering `tex_name`.
+    # Effects share a `global_*` texture only when they declare the same group
+    # and resource in `cooperatingGroups` (or belong to the built-in particle,
+    # loop, or mesh scopes on bundled 1.x definitions that predate the field).
+    def self.cooperating_group_for(definition, tex_name)
+      return nil unless definition.is_a?(Hash) && tex_name.is_a?(String)
+
+      groups = definition["cooperatingGroups"]
+      return nil unless groups.is_a?(Array)
+
+      groups.find do |entry|
+        entry.is_a?(Hash) && entry["resources"].is_a?(Hash) && entry["resources"].key?(tex_name)
+      end
+    end
+
+    def self.shared_global_texture?(definition, tex_name)
+      return false unless tex_name.is_a?(String) && tex_name.start_with?("global_")
+      return true unless cooperating_group_for(definition, tex_name).nil?
+
+      # Built-in fallback for bundled 1.x definitions lacking cooperatingGroups:
+      # only particle, loop accumulator, and mesh buffers are shared. Private
+      # simulation globals such as global_ca_state / global_rd_state stay isolated.
+      return false if definition.is_a?(Hash) && definition["cooperatingGroups"].is_a?(Array)
+
+      particle_state_name?(tex_name) || tex_name == "global_accum" || tex_name.start_with?("global_mesh0_")
+    end
+
     def self.wrap01(value)
       ((value % 1) + 1) % 1
     end

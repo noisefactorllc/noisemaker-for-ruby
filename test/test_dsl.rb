@@ -193,7 +193,7 @@ class TestDsl < Minitest::Test
       "search synth, render\nsolid().volumeRender().write(o0)" =>
         /volume renderer render\/volumeRender requires a volume input/,
       "search synth3d\nvolumeSeed().write(o0)" => /write\(surface\) requires a current image/,
-      "search synth3d\nvolumeSeed().otherSeed().write(o0)" =>
+      "search synth3d\nshaders 1\nvolumeSeed().otherSeed().write(o0)" =>
         /Generator synth3d\/otherSeed must begin a chain/,
     }
     cases.each do |source, pattern|

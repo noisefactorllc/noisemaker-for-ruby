@@ -13,6 +13,7 @@ require "json"
 require "fileutils"
 require "tmpdir"
 require_relative "../kernel_cache"
+require_relative "../portable"
 
 require_relative "cdn"
 require_relative "preprocess"
@@ -479,10 +480,11 @@ module NoisemakerCpu
             end
           raise "missing effect definition for #{eid}" unless eff.is_a?(Hash)
 
+          NoisemakerCpu::Portable.assert_supported_portable_definition(eff, eid)
           _resolve_shared_enums(eff["params"])
           defines = runtime_defines(eff["params"])
           passes = []
-          eff["passes"].each do |p|
+          NoisemakerCpu::Portable.normalize_passes(eff["passes"]).each do |p|
             key = _key(eid, p["program"])
             glsl = eff["programs"][p["program"]]
             if glsl.nil? || SCATTER_ADAPTER_KEYS.key?(key)
@@ -644,7 +646,8 @@ module NoisemakerCpu
           bundle["effects"][eid]["iterated"] = true if eff["iterated"]
           bundle["effects"][eid]["loopRole"] = "begin" if eid == "render/loopBegin"
           bundle["effects"][eid]["loopRole"] = "end" if eid == "render/loopEnd"
-          %w[outputTex outputTex3d outputGeo outputXyz outputVel outputRgba].each do |field|
+          %w[outputTex outputTex3d outputGeo outputXyz outputVel outputRgba
+             cooperatingGroups starter tiling samplingRadius loopLevel paramAliases format version].each do |field|
             bundle["effects"][eid][field] = eff[field] unless eff[field].nil?
           end
         end

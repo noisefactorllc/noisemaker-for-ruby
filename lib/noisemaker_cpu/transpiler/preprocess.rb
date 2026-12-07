@@ -23,6 +23,158 @@
 module NoisemakerCpu
   module Transpiler
     module Preprocess
+      SHARED_HASH_GLSL = <<~GLSL.freeze
+        // Bit-exact 32-bit unsigned integer hash, random, and lattice helpers (GLSL ES 3.00).
+        // Shared module shared/hash.glsl. Contains no version directive.
+
+        uint nm_hash_u32(uint u) {
+            uint state = u * 747796405u + 2891336453u;
+            uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+            return (word >> 22u) ^ word;
+        }
+
+        uint nm_hash_uvec2(uvec2 v) {
+            return nm_hash_u32(v.x ^ nm_hash_u32(v.y));
+        }
+
+        uint nm_hash_uvec3(uvec3 v) {
+            return nm_hash_u32(v.x ^ nm_hash_u32(v.y ^ nm_hash_u32(v.z)));
+        }
+
+        uint nm_hash_uvec4(uvec4 v) {
+            return nm_hash_u32(v.x ^ nm_hash_u32(v.y ^ nm_hash_u32(v.z ^ nm_hash_u32(v.w))));
+        }
+
+        uvec3 nm_pcg3d(uvec3 v) {
+            v = v * 1664525u + 1013904223u;
+            v.x += v.y * v.z;
+            v.y += v.z * v.x;
+            v.z += v.x * v.y;
+            v ^= v >> 16u;
+            v.x += v.y * v.z;
+            v.y += v.z * v.x;
+            v.z += v.x * v.y;
+            return v;
+        }
+
+        float nm_hash_to_unorm(uint h) {
+            return float(h >> 8u) * (1.0 / 16777216.0);
+        }
+
+        uint nm_seed_u32(int seed) {
+            return uint(seed);
+        }
+
+        uint nm_rand_u32(uint seed, uint index) {
+            return nm_hash_uvec2(uvec2(seed, index));
+        }
+
+        float nm_rand_f32(uint seed, uint index) {
+            return nm_hash_to_unorm(nm_rand_u32(seed, index));
+        }
+
+        int nm_lattice_i32(float x) {
+            return int(floor(x));
+        }
+
+        ivec2 nm_lattice_ivec2(vec2 p) {
+            return ivec2(floor(p));
+        }
+
+        ivec3 nm_lattice_ivec3(vec3 p) {
+            return ivec3(floor(p));
+        }
+
+        uint nm_cell_hash2(ivec2 cell, uint seed) {
+            return nm_hash_uvec3(uvec3(uint(cell.x), uint(cell.y), seed));
+        }
+
+        uint nm_cell_hash3(ivec3 cell, uint seed) {
+            return nm_hash_uvec4(uvec4(uint(cell.x), uint(cell.y), uint(cell.z), seed));
+        }
+      GLSL
+
+      BUILTIN_INCLUDES = {
+        "shared/hash.glsl" => SHARED_HASH_GLSL,
+      }.freeze
+
+      def self._normalize_include_path(raw_path)
+        if raw_path.empty? || raw_path.start_with?("/") || raw_path.include?("\\")
+          raise ArgumentError, "Invalid #include path: #{raw_path.inspect}"
+        end
+
+        parts = raw_path.split("/", -1)
+        if parts.any? { |part| part.empty? || part == "." || part == ".." }
+          raise ArgumentError, "Invalid #include path: #{raw_path.inspect}"
+        end
+        unless parts.first == "shared" && parts.length >= 2 && raw_path.end_with?(".glsl")
+          raise ArgumentError, "Unsupported #include target: #{raw_path.inspect}"
+        end
+
+        parts.join("/")
+      end
+
+      def self._resolve_include(path, includes)
+        if includes.respond_to?(:call)
+          resolved = includes.call(path)
+          return resolved unless resolved.nil?
+        elsif includes.is_a?(Hash) && includes.key?(path)
+          return includes[path]
+        end
+        BUILTIN_INCLUDES[path]
+      end
+
+      # Comment-aware physical line scanner for fail-closed `#include "shared/..."`.
+      def self.expand_includes(source, includes: nil, stack: [], included: {})
+        out = []
+        in_block_comment = false
+        source.split("\n", -1).each do |line|
+          active = +""
+          i = 0
+          n = line.length
+          while i < n
+            if in_block_comment
+              if line[i, 2] == "*/"
+                in_block_comment = false
+                i += 2
+              else
+                i += 1
+              end
+            elsif line[i, 2] == "//"
+              break
+            elsif line[i, 2] == "/*"
+              in_block_comment = true
+              i += 2
+            else
+              active << line[i]
+              i += 1
+            end
+          end
+
+          stripped = active.strip
+          if stripped.start_with?("#") && stripped[1..].lstrip.start_with?("include") &&
+             stripped[1..].lstrip =~ /\Ainclude(?:\z|[\s<"])/
+            m = /\A#\s*include\s+"([^"]+)"\s*\z/.match(stripped)
+            raise ArgumentError, "Malformed #include directive: #{stripped.inspect}" unless m
+
+            target = _normalize_include_path(m[1])
+            if stack.include?(target)
+              raise ArgumentError, "Cyclic #include detected: #{(stack + [target]).join(' -> ')}"
+            end
+            next if included[target]
+
+            resolved = _resolve_include(target, includes)
+            raise ArgumentError, "Missing #include target: #{target.inspect}" if resolved.nil?
+
+            included[target] = true
+            out << expand_includes(resolved, includes: includes, stack: stack + [target], included: included)
+          else
+            out << line
+          end
+        end
+        out.join("\n")
+      end
+
       # Remove block and line comments before preprocessing (a // comment
       # trailing a #define value would otherwise be captured into the macro).
       def self._strip_comments(source)
@@ -45,9 +197,10 @@ module NoisemakerCpu
         out << source[pos..]
       end
 
-      def self.normalize(source, runtime_defines = nil)
+      def self.normalize(source, runtime_defines = nil, includes: nil)
         runtime_defines ||= {}
-        body = _preprocess(_strip_comments(source), runtime_defines)
+        expanded = expand_includes(source, includes: includes)
+        body = _preprocess(_strip_comments(expanded), runtime_defines)
 
         out_lines = []
         output_locations = []

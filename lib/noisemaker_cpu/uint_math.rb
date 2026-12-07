@@ -183,6 +183,58 @@ module NoisemakerCpu
     # stdlib.hashUint is a bare alias for hashUint32 in glsl-runtime.js.
     class << self
       alias_method :hash_uint, :hash_uint32
+      alias_method :hash_u32, :hash_uint_lcg
+    end
+
+    # Shared integer hash, random, and lattice primitives matching shared/hash.glsl.
+    def self.hash_uvec2(v2)
+      hash_u32(uxor(u32(v2[0]), hash_u32(v2[1])))
+    end
+
+    def self.hash_uvec3(v3)
+      hash_u32(uxor(u32(v3[0]), hash_u32(uxor(u32(v3[1]), hash_u32(v3[2])))))
+    end
+
+    def self.hash_uvec4(v4)
+      hash_u32(uxor(u32(v4[0]), hash_u32(uxor(u32(v4[1]), hash_u32(uxor(u32(v4[2]), hash_u32(v4[3])))))))
+    end
+
+    def self.hash_to_unorm(h)
+      val = (ushr(h, 8).to_f) * (1.0 / 16_777_216.0)
+      [val].pack("e").unpack1("e")
+    end
+
+    def self.seed_u32(seed)
+      u32(seed)
+    end
+
+    def self.rand_u32(seed, index)
+      hash_uvec2([u32(seed), u32(index)])
+    end
+
+    def self.rand_f32(seed, index)
+      hash_to_unorm(rand_u32(seed, index))
+    end
+
+    def self.lattice_i32(x)
+      xf = [x.to_f].pack("e").unpack1("e")
+      xf.floor
+    end
+
+    def self.lattice_ivec2(v2)
+      [lattice_i32(v2[0]), lattice_i32(v2[1])]
+    end
+
+    def self.lattice_ivec3(v3)
+      [lattice_i32(v3[0]), lattice_i32(v3[1]), lattice_i32(v3[2])]
+    end
+
+    def self.cell_hash2(cell, seed)
+      hash_uvec3([u32(cell[0]), u32(cell[1]), u32(seed)])
+    end
+
+    def self.cell_hash3(cell, seed)
+      hash_uvec4([u32(cell[0]), u32(cell[1]), u32(cell[2]), u32(seed)])
     end
 
     # Reinterpret a float32's bits as a uint32 (GLSL floatBitsToUint). The

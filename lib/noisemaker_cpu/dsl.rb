@@ -350,15 +350,68 @@ module NoisemakerCpu
         token
       end
 
+      SHADERS_VERSION_RE = /\A1(?:\.(?:0|[1-9][0-9]*)){0,2}\z/
+
+      def shaders_directive_start?
+        token = peek
+        return false unless token["type"] == "identifier" && token["lexeme"] == "shaders"
+
+        nxt = peek(1)
+        nxt["lexeme"] != "(" && nxt["lexeme"] != "."
+      end
+
+      def parse_shaders_directive(ast)
+        start_tok = @tokens[@current]
+        @current += 1
+        unless ast["shaders"].nil?
+          DSL._throw("Only one shaders directive is allowed per program", DSL._location(start_tok))
+        end
+        if !ast["chains"].empty? || !ast["bindings"].empty? || !ast["render"].nil?
+          DSL._throw("'shaders' directive must appear before other statements", DSL._location(start_tok))
+        end
+        if ast["search"].empty?
+          DSL._throw("'shaders' directive must follow the search directive", DSL._location(start_tok))
+        end
+        first = peek
+        if first["type"] != "number" || first["line"] != start_tok["line"]
+          DSL._throw("The shaders version must be a 1.x version (1, 1.0, or 1.0.353)", DSL._location(first))
+        end
+        prev = @tokens[@current]
+        @current += 1
+        version = +prev["lexeme"]
+        while peek["type"] == "number" &&
+              peek["lexeme"].start_with?(".") &&
+              peek["line"] == prev["line"] &&
+              peek["column"] == prev["column"] + prev["lexeme"].length
+          prev = @tokens[@current]
+          @current += 1
+          version << prev["lexeme"]
+        end
+        trailing = peek
+        if trailing["line"] == start_tok["line"] &&
+           trailing["type"] != "eof" &&
+           !(trailing["type"] == "punctuation" && trailing["lexeme"] == ";")
+          DSL._throw("Unexpected token '#{trailing['lexeme']}' in shaders directive", DSL._location(trailing))
+        end
+        unless SHADERS_VERSION_RE.match?(version)
+          DSL._throw("The shaders version '#{version}' must be a 1.x version (1, 1.0, or 1.0.353)",
+                     DSL._location(first))
+        end
+        ast["shaders"] = version
+        match(";")
+      end
+
       def parse_program
         ast = {
           "kind" => "DslProgram",
           "search" => [],
+          "shaders" => nil,
           "bindings" => [],
           "chains" => [],
           "render" => nil,
           "loc" => DSL._location(peek),
         }
+        parse_shaders_directive(ast) if shaders_directive_start?
         if match("search")
           loop do
             ast["search"] << search_namespace["lexeme"]
@@ -369,6 +422,8 @@ module NoisemakerCpu
         until at_end?
           if match(";")
             next
+          elsif shaders_directive_start?
+            parse_shaders_directive(ast)
           elsif match("let")
             binding = parse_binding(previous)
             # Upstream 9cc041d0: statement order matters. A let's planIndex is
@@ -768,18 +823,20 @@ module NoisemakerCpu
     # renderer runs it before the step, as upstream's validator compiles the chain into
     # temporary steps ahead of the consuming effect.
     class Scope < Hash
-      attr_accessor :registry, :search, :pending, :inline_count
+      attr_accessor :registry, :search, :pending, :inline_count, :legacy_1x, :seen_ids
       # Names of the program's lets that a later statement declares. Reading one
       # before its let reports S003, as upstream's validator does.
       attr_accessor :pending_names
 
-      def initialize(registry, search)
+      def initialize(registry, search, legacy_1x: false)
         super()
         @registry = registry
         @search = search
+        @legacy_1x = legacy_1x
         @pending = nil
         @inline_count = 0
         @pending_names = nil
+        @seen_ids = Set.new
       end
 
       def compile_inline_chain(chain)
@@ -1050,9 +1107,9 @@ module NoisemakerCpu
       _throw("Parameter \"#{name}\" must be a surface reference", loc)
     end
 
-    # Split value parameters from surface bindings. Renderer validates and
-    # coerces values for both direct calls and compiled DSL steps.
-    def self._normalize_effect(effect_id, spec, args)
+    # Split value parameters from surface bindings, plus optional `_id:` authoring key.
+    # Renderer validates and coerces values for both direct calls and compiled DSL steps.
+    def self._normalize_effect_detailed(effect_id, spec, args, seen_ids = nil)
       param_specs = spec["params"]
       param_names = spec["paramOrder"]
       aliases = spec["paramAliases"]
@@ -1074,6 +1131,7 @@ module NoisemakerCpu
       params = {}
       surfaces = {}
       provided = {}
+      element_id = nil
       args.each_with_index do |arg, index|
         supplied =
           if named
@@ -1081,6 +1139,18 @@ module NoisemakerCpu
           elsif index < param_names.length
             param_names[index]
           end
+        if named && supplied == "_id"
+          val = arg["value"]
+          unless val.is_a?(String) && !val.empty?
+            _throw('Parameter "_id" must be a non-empty string', arg["loc"])
+          end
+          if seen_ids && seen_ids.include?(val)
+            _throw("Duplicate _id \"#{val}\" in program", arg["loc"])
+          end
+          seen_ids.add(val) if seen_ids
+          element_id = val
+          next
+        end
         # A deprecated alias records its canonical name (upstream's post-
         # resolution `seen` set does the same for explicit params).
         name = named && aliases ? (aliases[supplied] || supplied) : supplied
@@ -1127,7 +1197,25 @@ module NoisemakerCpu
         marker = _surface_marker(pspec["default"], name, nil)
         surfaces[name] = marker unless marker.nil?
       end
+      [params, surfaces, provided, element_id]
+    end
+
+    def self._normalize_effect(effect_id, spec, args)
+      params, surfaces, = _normalize_effect_detailed(effect_id, spec, args)
       [params, surfaces]
+    end
+
+    def self._first_unset_input(spec, provided, kinds)
+      param_specs = spec["params"] || {}
+      order = spec["paramOrder"] || param_specs.keys
+      order.each do |pname|
+        pspec = param_specs[pname]
+        next unless pspec.is_a?(Hash) && kinds.include?(pspec["type"])
+        next if provided[pname]
+
+        return pname
+      end
+      nil
     end
 
     # `read3d(vol, geo)` and `write3d(vol, geo)` take two positional references:
@@ -1235,9 +1323,16 @@ module NoisemakerCpu
         end
         spec = effects[effect_id]
         domain = spec["domain"] || "image"
+        legacy_1x = bindings.legacy_1x == true
+        inline_starter = false
+        received_image = has_image
+        received_volume = has_volume
         if domain == "volume-generator"
           if index != 0 && !(spec["iterated"] && has_volume)
-            _throw("Generator #{effect_id} must begin a chain", call["loc"])
+            if legacy_1x
+              _throw("Generator #{effect_id} must begin a chain", call["loc"])
+            end
+            inline_starter = true
           end
           starts_with_generator = true if index == 0
           has_volume = true
@@ -1255,9 +1350,14 @@ module NoisemakerCpu
           _throw("#{effect_id} requires a current image", call["loc"]) unless has_image
           open_loop = nil
         elsif spec["kind"] == "generator"
-          _throw("Generator #{effect_id} must begin a chain", call["loc"]) if index != 0
-
-          starts_with_generator = true
+          if index != 0
+            if legacy_1x
+              _throw("Generator #{effect_id} must begin a chain", call["loc"])
+            end
+            inline_starter = true
+          else
+            starts_with_generator = true
+          end
           has_image = true
         elsif !has_image
           requires_input_tex = (spec["passes"] || []).any? do |p|
@@ -1269,7 +1369,18 @@ module NoisemakerCpu
           end
           has_image = true
         end
-        params, surfaces = _normalize_effect(effect_id, spec, args)
+        params, surfaces, provided, element_id = _normalize_effect_detailed(effect_id, spec, args, bindings.seen_ids)
+        if inline_starter
+          # On 2.x, an inline starter fills its first unset compatible input in
+          # definition order, never overriding an explicitly authored input.
+          if received_image
+            target = _first_unset_input(spec, provided, ["surface"])
+            surfaces[target] = "@current" unless target.nil?
+          elsif received_volume
+            target = _first_unset_input(spec, provided, ["volume"])
+            surfaces[target] = "@current" unless target.nil?
+          end
+        end
         step = {
           "kind" => "effect",
           "effect_id" => effect_id,
@@ -1277,6 +1388,8 @@ module NoisemakerCpu
           "surfaces" => surfaces,
           "loc" => call["loc"],
         }
+        step["element_id"] = element_id unless element_id.nil?
+        step["inline_starter"] = true if inline_starter
         step["inline_chains"] = inline_chains unless inline_chains.empty?
         steps << step
       end
@@ -1293,7 +1406,7 @@ module NoisemakerCpu
       ast = parse_dsl(source, options)
       _throw("Missing required search directive", ast["loc"]) if ast["search"].empty?
 
-      bindings = Scope.new(effects, ast["search"])
+      bindings = Scope.new(effects, ast["search"], legacy_1x: !ast["shaders"].nil?)
       next_binding = 0
       declare_binding = lambda do |binding|
         value = binding["value"]
@@ -1351,7 +1464,13 @@ module NoisemakerCpu
         _throw("No render surface specified and no write() found - add render(oN) or write(oN)", ast["loc"])
       end
 
-      { "search" => ast["search"].dup, "chains" => chains, "render_surface" => render_surface }
+      {
+        "search" => ast["search"].dup,
+        "shaders" => ast["shaders"],
+        "legacy_1x" => !ast["shaders"].nil?,
+        "chains" => chains,
+        "render_surface" => render_surface,
+      }
     end
 
     # Upstream `let x = noise` makes `x` an alias of the effect function, and

@@ -49,8 +49,8 @@ SUBCHAIN_REJECTED = [
   ["search synth, filter\nnoise(seed: 1).subchain(name: \"x\") { }.write(o0)\nrender(o0)\n", /Expected "\."/],
   # A block at the start of a chain.
   ["search synth, filter\nsubchain(name: \"x\") { .invert() }.write(o0)\nrender(o0)\n", /Expected effect or IO function name/],
-  # A generator inside a block.
-  ["search synth, filter\nnoise(seed: 1).subchain() { .noise() }.write(o0)\nrender(o0)\n", /Generator synth\/noise must begin a chain/],
+  # A generator inside a block (rejected under shaders 1).
+  ["search synth, filter\nshaders 1\nnoise(seed: 1).subchain() { .noise() }.write(o0)\nrender(o0)\n", /Generator synth\/noise must begin a chain/],
   # A read() inside a block.
   ["search synth, filter\nnoise(seed: 1).write(o1)\nread(o1).subchain() { .read(o1) }.write(o0)\nrender(o0)\n", /read\(surface\) must begin a chain/],
   # A write() inside a block, and a nested block.

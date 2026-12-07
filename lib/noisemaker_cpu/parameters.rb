@@ -7,6 +7,41 @@ module NoisemakerCpu
   # The API, CLI and DSL all use the same value conversions. Metadata min/max
   # values describe UI sliders, so they are not treated as hard render limits.
   module Parameters
+    DISCRETE_INT_LIMIT = 1 << 24
+
+    # Exact binary64 ECMAScript Math.round semantics: half rounds toward +Infinity
+    # without x + 0.5 rounding error at 0.49999999999999994; discrete zero is
+    # returned as canonical Ruby Integer 0.
+    def self.js_round(value)
+      return value if value.is_a?(Integer)
+
+      f = Float(value)
+      raise ArgumentError, "expected a finite number" unless f.finite?
+
+      whole = f.floor
+      (f - whole) >= 0.5 ? whole + 1 : whole
+    end
+
+    # Round a numeric value by js_round, refuse non-finite or |round(x)| >= 2^24,
+    # and optionally clamp to [min, max] after rounding.
+    def self.coerce_discrete_int(value, min: nil, max: nil, clamp: false)
+      raise ArgumentError, "expected a finite integer" if value == true || value == false || value.nil?
+
+      f = value.is_a?(Integer) ? value.to_f : Float(value)
+      raise ArgumentError, "expected a finite integer" unless f.finite?
+
+      rounded = value.is_a?(Integer) ? value : js_round(f)
+      if rounded.abs >= DISCRETE_INT_LIMIT
+        raise ArgumentError, "integer magnitude must be below 2^24 (#{DISCRETE_INT_LIMIT})"
+      end
+
+      if clamp
+        rounded = [rounded, js_round(min)].max unless min.nil?
+        rounded = [rounded, js_round(max)].min unless max.nil?
+      end
+      rounded
+    end
+
     def self.choices(spec)
       return spec["choices"].compact if spec["choices"].is_a?(Hash)
 
@@ -18,11 +53,24 @@ module NoisemakerCpu
       raise ArgumentError, "parameters must be a Hash" unless params.is_a?(Hash)
 
       id = "#{effect['namespace']}/#{effect['func']}"
-      params.each_with_object({}) do |(name, value), result|
-        name = name.to_s
+      aliases = effect["paramAliases"]
+      string_keys = {}
+      params.each do |raw_name, _val|
+        key = raw_name.to_s
+        raise ArgumentError, "#{id}: duplicate parameter #{key.inspect}" if string_keys.key?(key)
+
+        string_keys[key] = true
+      end
+
+      params.each_with_object({}) do |(raw_name, value), result|
+        supplied = raw_name.to_s
+        name = (aliases.is_a?(Hash) && aliases.key?(supplied)) ? aliases[supplied] : supplied
+        # Canonical name wins when both an alias and its canonical name are supplied.
+        next if supplied != name && string_keys.key?(name)
         raise ArgumentError, "#{id}: duplicate parameter #{name.inspect}" if result.key?(name)
+
         spec = effect.fetch("params")[name]
-        raise ArgumentError, "#{id}: unknown parameter #{name.inspect}" unless spec
+        raise ArgumentError, "#{id}: unknown parameter #{supplied.inspect}" unless spec
         begin
           raise ArgumentError, "bind surfaces in the inputs Hash" if spec["type"] == "surface"
           raise ArgumentError, "expected a string" if spec["type"] == "string" && value.nil?
@@ -70,12 +118,16 @@ module NoisemakerCpu
         if value.is_a?(String) || value.is_a?(Symbol)
           key = value.to_s.split(".").last
           return options[key] if options.key?(key)
-          value = Integer(value.to_s, 10)
+          value = type == "int" ? coerce_discrete_int(Float(value.to_s)) : Integer(value.to_s, 10)
         end
-        unless value.is_a?(Integer) || (value.is_a?(Float) && value.finite? && value == value.to_i)
-          raise ArgumentError, "expected an integer or one of: #{options.keys.join(', ')}"
+        if type == "int"
+          value = coerce_discrete_int(value)
+        else
+          unless value.is_a?(Integer) || (value.is_a?(Float) && value.finite? && value == value.to_i)
+            raise ArgumentError, "expected an integer or one of: #{options.keys.join(', ')}"
+          end
+          value = value.to_i
         end
-        value = value.to_i
         # Size dropdowns are presets; renderers also support smaller test atlases.
         custom_size = type == "int" && %w[volumeSize stateSize].include?(spec["uniform"])
         raise ArgumentError, "expected a positive size" if custom_size && value <= 0

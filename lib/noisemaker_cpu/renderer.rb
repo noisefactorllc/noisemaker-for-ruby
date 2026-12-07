@@ -1090,12 +1090,36 @@ module NoisemakerCpu
       )
     end
 
-    def self._iteration_step_inputs(step, current, surfaces, external_textures)
+    # Resolve heightTex/diffuseTex set on a particle pipeline owner (render/pointsEmit)
+    # so downstream behaviors inherit them when omitted without leaking overrides.
+    def self._particle_forwarded_surfaces(step, current, surfaces)
+      forwarded = {}
+      step_surfaces = step["surfaces"] || {}
+      %w[heightTex diffuseTex].each do |name|
+        next unless step_surfaces.key?(name)
+
+        surf = _resolve_surface_marker(step_surfaces[name], current, surfaces)
+        forwarded[name] = surf unless surf.nil?
+      end
+      forwarded
+    end
+
+    def self._iteration_step_inputs(step, current, surfaces, external_textures, particle_surfaces: nil)
       inputs = (external_textures || {}).dup
       bundle = _chain_bundle(current)
       inputs["inputTex"] = bundle["image"] unless bundle["image"].nil?
       inputs["inputTex3d"] = bundle["volume"] unless bundle["volume"].nil?
       inputs["inputGeo"] = bundle["geometry"] unless bundle["geometry"].nil?
+      if particle_surfaces.is_a?(Hash) && !particle_surfaces.empty?
+        params_def = (step.dig("definition", "params") || {})
+        %w[heightTex diffuseTex].each do |name|
+          spec = params_def[name]
+          next unless spec.is_a?(Hash) && spec["type"] == "surface"
+          next unless particle_surfaces.key?(name)
+
+          inputs[name] = particle_surfaces[name]
+        end
+      end
       (step["surfaces"] || {}).each do |name, marker|
         surface = _resolve_surface_marker(marker, current, surfaces)
         inputs[name] = surface
@@ -1117,6 +1141,7 @@ module NoisemakerCpu
       # comes from the step that declares `global_xyz`, not from the group's first
       # step.
       owner_size = nil
+      particle_surfaces = nil
       if group["steps"].length > 1
         owner_state_step = group["steps"].find do |step|
           (step.dig("definition", "textures") || {}).key?("global_xyz")
@@ -1131,7 +1156,12 @@ module NoisemakerCpu
       end
       states = []
       group["steps"].each_with_index do |step, index|
-        inputs = _iteration_step_inputs(step, group_input, surfaces, external_textures)
+        is_particle_owner = (step.dig("definition", "textures") || {}).key?("global_xyz")
+        if is_particle_owner
+          particle_surfaces = _particle_forwarded_surfaces(step, group_input, surfaces)
+        end
+        inherited = is_particle_owner ? nil : particle_surfaces
+        inputs = _iteration_step_inputs(step, group_input, surfaces, external_textures, particle_surfaces: inherited)
         if index.zero?
           states << _initialize_iteration_state(
             step["definition"], step["params"], inputs, seed, width, height, time: time
@@ -1293,7 +1323,7 @@ module NoisemakerCpu
   end
 
   class CpuRenderer
-    attr_reader :sink_manager
+    attr_reader :sink_manager, :state_buffers
 
     # Pass an isolated sink failure to the sink that threw it. A sink opts in
     # with an optional on_error(error) method, for example to end an output
@@ -1306,10 +1336,50 @@ module NoisemakerCpu
       sink.public_send(name, error) if name
     end
 
+    def self.key_of(step, step_index)
+      return nil unless step.is_a?(Hash) && step["kind"] == "effect"
+
+      element_id = step["element_id"]
+      if element_id.is_a?(String) && !element_id.empty?
+        op = step["effect_id"]
+        return op ? "id_#{element_id}@#{op}" : "id_#{element_id}"
+      end
+      "node_#{step_index}"
+    end
+
+    def state_keys_of(step, step_index, effect_spec = nil)
+      prefix = self.class.key_of(step, step_index)
+      return nil if prefix.nil?
+
+      spec = effect_spec || NoisemakerCpu::Renderer.meta["effects"][step["effect_id"]]
+      return {} unless spec.is_a?(Hash)
+
+      (spec["textures"] || {}).keys.each_with_object({}) do |tex_name, result|
+        result[tex_name] = "#{prefix}_#{tex_name}"
+      end
+    end
+
+    def move_state(from_keys, to_keys)
+      return false unless from_keys.is_a?(Hash) && to_keys.is_a?(Hash)
+
+      moved = false
+      from_keys.each do |tex_name, old_key|
+        new_key = to_keys[tex_name]
+        next if new_key.nil? || new_key.empty? || old_key == new_key
+
+        if @state_buffers.key?(old_key)
+          @state_buffers[new_key] = @state_buffers.delete(old_key)
+          moved = true
+        end
+      end
+      moved
+    end
+
     def initialize(on_sink_error: nil)
       on_sink_error ||=
         ->(error, sink) { NoisemakerCpu::CpuRenderer.report_sink_error(error, sink) }
       @sink_manager = NoisemakerCpu::SinkManager.new(on_error: on_sink_error)
+      @state_buffers = {}
       @sink_descriptor = {
         "width" => 0, "height" => 0, "format" => "rgba8unorm",
         "colorSpace" => "srgb", "alphaMode" => "straight", "fps" => 60

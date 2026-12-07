@@ -26,7 +26,7 @@ class TestPublicApi < Minitest::Test
   end
 
   def test_invalid_parameters_identify_the_effect_and_parameter
-    [{ typo: 1 }, { octaves: "two" }, { octaves: 1.5 }, { scale: "big" },
+    [{ typo: 1 }, { octaves: "two" }, { octaves: 16_777_216 }, { scale: "big" },
      { scale: false }, { scale: Float::INFINITY }, { scale: "1e100" }, { ridges: "maybe" },
      { outputMode: "typo" }, { outputMode: 99 }].each do |params|
       error = assert_raises(ArgumentError, params.inspect) { render("synth/curl", params) }
