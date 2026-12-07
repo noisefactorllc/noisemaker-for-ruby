@@ -36,8 +36,8 @@ module NoisemakerCpu
       end
 
       if clamp
-        rounded = [rounded, js_round(min)].max unless min.nil?
-        rounded = [rounded, js_round(max)].min unless max.nil?
+        rounded = [rounded, js_round(min)].max if min.is_a?(Numeric) && min.to_f.finite?
+        rounded = [rounded, js_round(max)].min if max.is_a?(Numeric) && max.to_f.finite?
       end
       rounded
     end
@@ -65,6 +65,9 @@ module NoisemakerCpu
       params.each_with_object({}) do |(raw_name, value), result|
         supplied = raw_name.to_s
         name = (aliases.is_a?(Hash) && aliases.key?(supplied)) ? aliases[supplied] : supplied
+        if supplied != name
+          warn "param '#{supplied}' is deprecated, use '#{name}' instead. Aliases will be removed on 2028-06-01."
+        end
         # Canonical name wins when both an alias and its canonical name are supplied.
         next if supplied != name && string_keys.key?(name)
         raise ArgumentError, "#{id}: duplicate parameter #{name.inspect}" if result.key?(name)
@@ -118,10 +121,16 @@ module NoisemakerCpu
         if value.is_a?(String) || value.is_a?(Symbol)
           key = value.to_s.split(".").last
           return options[key] if options.key?(key)
-          value = type == "int" ? coerce_discrete_int(Float(value.to_s)) : Integer(value.to_s, 10)
+          value = Integer(value.to_s, 10)
         end
+        custom_size = type == "int" && %w[volumeSize stateSize].include?(spec["uniform"])
         if type == "int"
-          value = coerce_discrete_int(value)
+          value = coerce_discrete_int(
+            value,
+            min: custom_size ? nil : spec["min"],
+            max: custom_size ? nil : spec["max"],
+            clamp: !custom_size
+          )
         else
           unless value.is_a?(Integer) || (value.is_a?(Float) && value.finite? && value == value.to_i)
             raise ArgumentError, "expected an integer or one of: #{options.keys.join(', ')}"
@@ -129,7 +138,6 @@ module NoisemakerCpu
           value = value.to_i
         end
         # Size dropdowns are presets; renderers also support smaller test atlases.
-        custom_size = type == "int" && %w[volumeSize stateSize].include?(spec["uniform"])
         raise ArgumentError, "expected a positive size" if custom_size && value <= 0
         if !custom_size && !options.empty? && !options.value?(value)
           raise ArgumentError, "expected one of: #{options.keys.join(', ')} (or its numeric value)"

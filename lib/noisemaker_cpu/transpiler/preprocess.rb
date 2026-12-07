@@ -20,83 +20,13 @@
 # Ruby trap #1, one level below the GLSL-kernel-facing rt.bool() rule that
 # applies to Codegen's emitted text.
 
+require "digest/sha2"
+
 module NoisemakerCpu
   module Transpiler
     module Preprocess
-      SHARED_HASH_GLSL = <<~GLSL.freeze
-        // Bit-exact 32-bit unsigned integer hash, random, and lattice helpers (GLSL ES 3.00).
-        // Shared module shared/hash.glsl. Contains no version directive.
-
-        uint nm_hash_u32(uint u) {
-            uint state = u * 747796405u + 2891336453u;
-            uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-            return (word >> 22u) ^ word;
-        }
-
-        uint nm_hash_uvec2(uvec2 v) {
-            return nm_hash_u32(v.x ^ nm_hash_u32(v.y));
-        }
-
-        uint nm_hash_uvec3(uvec3 v) {
-            return nm_hash_u32(v.x ^ nm_hash_u32(v.y ^ nm_hash_u32(v.z)));
-        }
-
-        uint nm_hash_uvec4(uvec4 v) {
-            return nm_hash_u32(v.x ^ nm_hash_u32(v.y ^ nm_hash_u32(v.z ^ nm_hash_u32(v.w))));
-        }
-
-        uvec3 nm_pcg3d(uvec3 v) {
-            v = v * 1664525u + 1013904223u;
-            v.x += v.y * v.z;
-            v.y += v.z * v.x;
-            v.z += v.x * v.y;
-            v ^= v >> 16u;
-            v.x += v.y * v.z;
-            v.y += v.z * v.x;
-            v.z += v.x * v.y;
-            return v;
-        }
-
-        float nm_hash_to_unorm(uint h) {
-            return float(h >> 8u) * (1.0 / 16777216.0);
-        }
-
-        uint nm_seed_u32(int seed) {
-            return uint(seed);
-        }
-
-        uint nm_rand_u32(uint seed, uint index) {
-            return nm_hash_uvec2(uvec2(seed, index));
-        }
-
-        float nm_rand_f32(uint seed, uint index) {
-            return nm_hash_to_unorm(nm_rand_u32(seed, index));
-        }
-
-        int nm_lattice_i32(float x) {
-            return int(floor(x));
-        }
-
-        ivec2 nm_lattice_ivec2(vec2 p) {
-            return ivec2(floor(p));
-        }
-
-        ivec3 nm_lattice_ivec3(vec3 p) {
-            return ivec3(floor(p));
-        }
-
-        uint nm_cell_hash2(ivec2 cell, uint seed) {
-            return nm_hash_uvec3(uvec3(uint(cell.x), uint(cell.y), seed));
-        }
-
-        uint nm_cell_hash3(ivec3 cell, uint seed) {
-            return nm_hash_uvec4(uvec4(uint(cell.x), uint(cell.y), uint(cell.z), seed));
-        }
-      GLSL
-
-      BUILTIN_INCLUDES = {
-        "shared/hash.glsl" => SHARED_HASH_GLSL,
-      }.freeze
+      SHADERS_ROOT = File.expand_path("../shaders", __dir__)
+      INCLUDE_DIGEST_DOMAIN = "nm-include-v1\0"
 
       def self._normalize_include_path(raw_path)
         if raw_path.empty? || raw_path.start_with?("/") || raw_path.include?("\\")
@@ -114,22 +44,99 @@ module NoisemakerCpu
         parts.join("/")
       end
 
-      def self._resolve_include(path, includes)
+      def self._read_shared_from_roots(target, roots = nil)
+        candidates = []
+        Array(roots).each do |root|
+          next if root.nil? || root.empty?
+
+          candidates << File.join(root, "shaders", target)
+          candidates << File.join(root, target)
+        end
+        candidates << File.join(SHADERS_ROOT, target)
+        candidates.each do |candidate|
+          return File.read(candidate, encoding: "UTF-8") if File.file?(candidate)
+        end
+        nil
+      end
+
+      def self._resolve_include(path, includes, roots = nil)
         if includes.respond_to?(:call)
           resolved = includes.call(path)
           return resolved unless resolved.nil?
         elsif includes.is_a?(Hash) && includes.key?(path)
           return includes[path]
         end
-        BUILTIN_INCLUDES[path]
+        _read_shared_from_roots(path, roots)
+      end
+
+      # Compute deterministic build identity framing `nm-include-v1\0` over the
+      # entry stage bytes and every reachable shared dependency's raw source bytes.
+      def self.compute_include_digest(stage_path, source_bytes, deps)
+        digest = Digest::SHA256.new
+        digest.update(INCLUDE_DIGEST_DOMAIN)
+        frame = lambda do |value|
+          bytes = value.to_s.dup.force_encoding(Encoding::BINARY)
+          digest.update([bytes.bytesize].pack("Q>"))
+          digest.update(bytes)
+        end
+        frame.call(stage_path)
+        frame.call(source_bytes)
+        deps.keys.sort_by(&:b).each do |dep_path|
+          frame.call(dep_path)
+          frame.call(deps[dep_path])
+        end
+        digest.hexdigest
       end
 
       # Comment-aware physical line scanner for fail-closed `#include "shared/..."`.
-      def self.expand_includes(source, includes: nil, stack: [], included: {})
+      # Trailing comments or tokens on an `#include` line are rejected, duplicate
+      # includes raise a `duplicate-include` error, and `#version` inside a shared
+      # header is rejected. Returns [expanded_source, deps_hash].
+      def self.expand_includes_with_deps(source, includes: nil, roots: nil, stack: [], included: {}, deps: {})
         out = []
         in_block_comment = false
-        source.split("\n", -1).each do |line|
-          active = +""
+        source.split("\n", -1).each do |raw_line|
+          line = raw_line.end_with?("\r") ? raw_line[0...-1] : raw_line
+          if !stack.empty? && !in_block_comment && /\A[ \t]*#[ \t]*version(?:\b|\z)/.match?(line)
+            raise ArgumentError, "Shared header #{stack.last.inspect} must not contain #version"
+          end
+
+          # Determine whether this physical line begins outside comments with `#include`.
+          directive_candidate = false
+          if !in_block_comment
+            leading_ws_stripped = line.lstrip
+            unless leading_ws_stripped.start_with?("//") || leading_ws_stripped.start_with?("/*")
+              if /\A[ \t]*#[ \t]*include(?:\z|[\s<"])/.match?(line)
+                directive_candidate = true
+              end
+            end
+          end
+
+          if directive_candidate
+            m = /\A[ \t]*#[ \t]*include[ \t]+"([^"]+)"[ \t]*\z/.match(line)
+            raise ArgumentError, "Malformed #include directive: #{line.inspect}" unless m
+
+            target = _normalize_include_path(m[1])
+            if stack.include?(target)
+              raise ArgumentError, "Cyclic #include detected: #{(stack + [target]).join(' -> ')}"
+            end
+            if included.key?(target)
+              raise ArgumentError, "duplicate-include: #{target.inspect} already included"
+            end
+
+            resolved = _resolve_include(target, includes, roots)
+            raise ArgumentError, "Missing #include target: #{target.inspect}" if resolved.nil?
+
+            included[target] = true
+            deps[target] = resolved
+            expanded_dep, = expand_includes_with_deps(
+              resolved, includes: includes, roots: roots, stack: stack + [target], included: included, deps: deps
+            )
+            out << expanded_dep
+            next
+          end
+
+          # Advance block-comment state across non-directive lines.
           i = 0
           n = line.length
           while i < n
@@ -146,33 +153,16 @@ module NoisemakerCpu
               in_block_comment = true
               i += 2
             else
-              active << line[i]
               i += 1
             end
           end
-
-          stripped = active.strip
-          if stripped.start_with?("#") && stripped[1..].lstrip.start_with?("include") &&
-             stripped[1..].lstrip =~ /\Ainclude(?:\z|[\s<"])/
-            m = /\A#\s*include\s+"([^"]+)"\s*\z/.match(stripped)
-            raise ArgumentError, "Malformed #include directive: #{stripped.inspect}" unless m
-
-            target = _normalize_include_path(m[1])
-            if stack.include?(target)
-              raise ArgumentError, "Cyclic #include detected: #{(stack + [target]).join(' -> ')}"
-            end
-            next if included[target]
-
-            resolved = _resolve_include(target, includes)
-            raise ArgumentError, "Missing #include target: #{target.inspect}" if resolved.nil?
-
-            included[target] = true
-            out << expand_includes(resolved, includes: includes, stack: stack + [target], included: included)
-          else
-            out << line
-          end
+          out << raw_line
         end
-        out.join("\n")
+        [out.join("\n"), deps]
+      end
+
+      def self.expand_includes(source, includes: nil, roots: nil)
+        expand_includes_with_deps(source, includes: includes, roots: roots)[0]
       end
 
       # Remove block and line comments before preprocessing (a // comment
@@ -197,9 +187,9 @@ module NoisemakerCpu
         out << source[pos..]
       end
 
-      def self.normalize(source, runtime_defines = nil, includes: nil)
+      def self.normalize(source, runtime_defines = nil, includes: nil, roots: nil)
         runtime_defines ||= {}
-        expanded = expand_includes(source, includes: includes)
+        expanded = expand_includes(source, includes: includes, roots: roots)
         body = _preprocess(_strip_comments(expanded), runtime_defines)
 
         out_lines = []

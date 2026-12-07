@@ -151,7 +151,6 @@ class TestContracts2x < Minitest::Test
       // #include "shared/missing_in_line_comment.glsl"
       /* #include "shared/missing_in_block_comment.glsl" */
       #include "shared/hash.glsl"
-      #include "shared/hash.glsl"
       out vec4 fragColor;
       void main() {
           uint h = nm_hash_u32(42u);
@@ -161,8 +160,21 @@ class TestContracts2x < Minitest::Test
 
     norm = PP.normalize(src)
     assert_includes norm["source"], "uint nm_hash_u32(uint u)"
-    assert_equal 1, norm["source"].scan("uint nm_hash_u32(uint u)").length, "duplicate #include must deduplicate"
+    assert_equal 1, norm["source"].scan("uint nm_hash_u32(uint u)").length
     refute_includes norm["source"], '#include "shared/hash.glsl"'
+
+    # Duplicate #include fails closed with duplicate-include error.
+    dup_src = "#include \"shared/hash.glsl\"\n#include \"shared/hash.glsl\"\nvoid main() {}\n"
+    dup_err = assert_raises(ArgumentError) { PP.normalize(dup_src) }
+    assert_match(/duplicate-include/i, dup_err.message)
+
+    # Trailing comments or tokens on #include lines fail closed.
+    assert_raises(ArgumentError) do
+      PP.normalize("#include \"shared/hash.glsl\" // trailing comment\nvoid main() {}\n")
+    end
+    assert_raises(ArgumentError) do
+      PP.normalize("#include \"shared/hash.glsl\" /* trailing block */\nvoid main() {}\n")
+    end
 
     # Missing target fails closed.
     assert_raises(ArgumentError) do
@@ -183,6 +195,12 @@ class TestContracts2x < Minitest::Test
       PP.normalize("#include \"shared/hash.glsl\" extra\nvoid main() {}\n")
     end
 
+    # #version inside a shared header fails closed.
+    assert_raises(ArgumentError) do
+      PP.normalize("#include \"shared/badver.glsl\"\nvoid main() {}\n", {},
+                   includes: { "shared/badver.glsl" => "#version 300 es\nfloat f() { return 1.0; }\n" })
+    end
+
     # Cyclic include fails closed.
     cyclic = {
       "shared/a.glsl" => "#include \"shared/b.glsl\"\n",
@@ -190,6 +208,39 @@ class TestContracts2x < Minitest::Test
     }
     assert_raises(ArgumentError) do
       PP.normalize("#include \"shared/a.glsl\"\nvoid main() {}\n", {}, includes: cyclic)
+    end
+
+    # Build identity incorporates shared dependency bytes via nm-include-v1 digest.
+    require "tmpdir"
+    require_relative "../lib/noisemaker_cpu/transpiler/build"
+    build = NoisemakerCpu::Transpiler::Build
+    cdn = NoisemakerCpu::Transpiler::CDN
+    orig_fetch = cdn.method(:fetch_effect)
+    inc_effect = {
+      "namespace" => "synth", "func" => "incProbe", "params" => {},
+      "passes" => [{ "program" => "inc", "outputs" => { "fragColor" => "outputTex" } }],
+      "programs" => {
+        "inc" => "#include \"shared/probe.glsl\"\nout vec4 fragColor;\nvoid main() { fragColor = vec4(probeVal(), 0.0, 0.0, 1.0); }\n"
+      }
+    }
+    Dir.mktmpdir("nm-rb-inc-digest-") do |dir|
+      bundle = File.join(dir, "bundle")
+      cdn.define_singleton_method(:fetch_effect) { |_id| inc_effect }
+      dep_v1 = "float probeVal() { return 0.25; }\n"
+      dep_v2 = "float probeVal() { return 0.75; }\n"
+      build.build(["synth/incProbe"], out_dir: bundle, includes: { "shared/probe.glsl" => dep_v1 })
+      lock1 = JSON.parse(File.read(File.join(bundle, "bundle-lock.json")))
+      expected1 = PP.compute_include_digest("synth/incProbe:inc", inc_effect["programs"]["inc"], { "shared/probe.glsl" => dep_v1 })
+      assert_equal expected1, lock1["hashes"]["synth/incProbe:inc"]
+      # Changing only the shared include bytes must be caught as drift unless update_lock is set.
+      assert_raises(StandardError, SystemExit) do
+        build.build(["synth/incProbe"], out_dir: bundle, includes: { "shared/probe.glsl" => dep_v2 })
+      end
+      build.build(["synth/incProbe"], out_dir: bundle, update_lock: true, includes: { "shared/probe.glsl" => dep_v2 })
+      lock2 = JSON.parse(File.read(File.join(bundle, "bundle-lock.json")))
+      refute_equal lock1["hashes"]["synth/incProbe:inc"], lock2["hashes"]["synth/incProbe:inc"]
+    ensure
+      cdn.define_singleton_method(:fetch_effect, orig_fetch)
     end
   end
 
@@ -223,27 +274,116 @@ class TestContracts2x < Minitest::Test
       end
     end
 
-    # Parameters.coerce for int applies discrete rounding + 2^24 bound.
-    int_spec = { "type" => "int", "min" => -10, "max" => 10 }
+    # Parameters.coerce for int applies discrete rounding, 2^24 bound, and round-before-clamp.
+    int_spec = { "type" => "int", "min" => 1, "max" => 8 }
     assert_equal 3, P.coerce(int_spec, 2.5)
-    assert_equal(-2, P.coerce(int_spec, -2.5))
-    assert_equal 0, P.coerce(int_spec, 0.49999999999999994)
+    assert_equal 1, P.coerce(int_spec, -2.5)
+    assert_equal 1, P.coerce(int_spec, 0.49999999999999994)
+    assert_equal 8, P.coerce(int_spec, 8.5)
+    assert_equal 8, P.coerce(int_spec, 100)
+    signed_spec = { "type" => "int", "min" => -10, "max" => 10 }
+    assert_equal(-2, P.coerce(signed_spec, -2.5))
+    assert_equal 0, P.coerce(signed_spec, 0.49999999999999994)
+    assert_raises(ArgumentError) { P.coerce(int_spec, "0x10") }
+    assert_raises(ArgumentError) { P.coerce(int_spec, "1.5") }
     assert_raises(ArgumentError) { P.coerce(int_spec, 16_777_216) }
     assert_raises(ArgumentError) { P.coerce(int_spec, -16_777_216) }
     assert_raises(ArgumentError) { P.coerce(int_spec, Float::NAN) }
     assert_raises(ArgumentError) { P.coerce(int_spec, Float::INFINITY) }
   end
 
-  # ---- shaders pragma at all 3 precisions ----
+  # ---- shaders pragma at all 3 precisions with isolated immutable 1.x editions ----
 
   def test_shaders_pragma_three_precisions_and_errors
     effects = R.meta["effects"]
 
-    ["1", "1.0", "1.0.353"].each do |ver|
-      plan = D.compile_dsl("search synth\nshaders #{ver}\nsolid().write(o0)\nrender(o0)", effects)
+    # Static check: legacy_1x.rb must never reference the rolling 2.x bundle directory.
+    legacy_src = File.read(File.expand_path("../lib/noisemaker_cpu/legacy_1x.rb", __dir__), encoding: "UTF-8")
+    refute_match(%r{["'/]bundle["'/]}, legacy_src, "legacy_1x.rb must not reference rolling bundle/")
+
+    expected_releases = {
+      "1" => ["major", "1.5.48", "8fe30fe6729f520fbb06951d0df7c2b86c2583c2"],
+      "1.0" => ["minor", "1.0.359", "bd38cd7f91caab0914711022da72b24526640a16"],
+      "1.0.353" => ["patch", "1.0.353", "7c1ec2270057f89981b336aebad505fad351bc63"],
+    }
+
+    editions = {}
+    expected_releases.each do |ver, (precision, expected_ver, expected_rev)|
+      ed = NoisemakerCpu::Legacy1x.resolve(ver)
+      refute_nil ed, "bundled 1.x edition must resolve for #{ver}"
+      assert_equal expected_ver, ed["resolved_version"]
+      assert_equal expected_rev, ed["revision"]
+      assert_match(/\A[0-9a-f]{64}\z/, ed["source_manifest_digest"])
+      refute_same effects["synth/noise"], ed["effects"]["synth/noise"], "1.x edition must be isolated from 2.x effects"
+      editions[ver] = ed
+
+      src = "search synth\nshaders #{ver}\nnoise(seed: 7).write(o0)\nrender(o0)"
+      plan = D.compile_dsl(src, effects)
       assert_equal ver, plan["shaders"], "precision #{ver}"
       assert_equal true, plan["legacy_1x"], "legacy_1x true for #{ver}"
+      assert_equal precision, plan.dig("shaders_edition", "precision")
+      assert_equal expected_ver, plan.dig("shaders_edition", "resolved_version")
+
+      rendered = R.render_dsl(src, width: 6, height: 6)
+      rgba = rendered.to_rgba8.unpack("C*")
+      assert_equal 6 * 6 * 4, rgba.length
+      assert_operator rgba.uniq.length, :>, 4, "expected non-trivial 1.x noise render for shaders #{ver}"
     end
+
+    # All three bundled editions have distinct revisions, source manifest digests, and kernels.
+    assert_equal 3, editions.values.map { |e| e["revision"] }.uniq.length
+    assert_equal 3, editions.values.map { |e| e["source_manifest_digest"] }.uniq.length
+    assert_equal 3, editions.values.map { |e| e["kernel_files"]["render/renderLandscape3d:landscape"] }.uniq.length
+    refute_equal(
+      editions["1.0"]["kernel_files"]["synth3d/heightmap3d:precompute"],
+      editions["1.0.353"]["kernel_files"]["synth3d/heightmap3d:precompute"]
+    )
+    # Real definition divergence: render/render3d has analyticalGeo in 1.0 (1.0.359) and omits it in 1 (1.5.48).
+    assert_equal "inputGeo", editions["1.0"]["effects"]["render/render3d"]["passes"][0]["inputs"]["analyticalGeo"]
+    assert_nil editions["1"]["effects"]["render/render3d"]["passes"][0]["inputs"]["analyticalGeo"]
+
+    # Real RGBA pixel differentiation: non-square 16x8 heightmap3d + renderLandscape3d
+    # differs between 1.0 (1.0.359 aspect-preserving terrainSpan) and 1.0.353.
+    terrain_10 = R.render_dsl(
+      "search synth, synth3d, render\nshaders 1.0\nnoise(seed: 3).write(o0)\nheightmap3d(heightTex: read(o0), tex: read(o0), volumeSize: x16).renderLandscape3d(zoom: 1.4).write(o1)\nrender(o1)",
+      width: 16, height: 8
+    ).to_rgba8
+    terrain_10353 = R.render_dsl(
+      "search synth, synth3d, render\nshaders 1.0.353\nnoise(seed: 3).write(o0)\nheightmap3d(heightTex: read(o0), tex: read(o0), volumeSize: x16).renderLandscape3d(zoom: 1.4).write(o1)\nrender(o1)",
+      width: 16, height: 8
+    ).to_rgba8
+    assert_equal 16 * 8 * 4, terrain_10.bytesize
+    assert_equal 16 * 8 * 4, terrain_10353.bytesize
+    refute_equal terrain_10, terrain_10353, "shaders 1.0 (1.0.359) and 1.0.353 must render distinct 16x8 landscape pixels"
+
+    # Missing or explicitly disabled 1.x provider fails closed in both compiler and renderer.
+    assert_raises(D::Error) do
+      D.compile_dsl("search synth\nshaders 1\nsolid().write(o0)\nrender(o0)", effects, { legacy_shaders_provider: nil })
+    end
+    assert_raises(D::Error) do
+      D.compile_dsl("search synth\nshaders 1.99.999\nsolid().write(o0)\nrender(o0)", effects)
+    end
+    assert_raises(RuntimeError) do
+      R.render_dsl("search synth\nshaders 1\nsolid().write(o0)\nrender(o0)", width: 4, height: 4, legacy_shaders_provider: nil)
+    end
+
+    # Custom isolated 1.x edition compiles & renders without mutating 2.x effects.
+    custom_1x = {
+      "resolved_version" => "1.0.353",
+      "effects" => {
+        "synth/onlyLegacy" => {
+          "namespace" => "synth", "func" => "onlyLegacy", "kind" => "generator",
+          "domain" => "image", "params" => {}, "paramOrder" => [], "textures" => {}, "passes" => []
+        }
+      }
+    }
+    plan_custom = D.compile_dsl(
+      "search synth\nshaders 1.0.353\nonlyLegacy().write(o0)\nrender(o0)",
+      effects,
+      { legacy_shaders_provider: { "1.0.353" => custom_1x } }
+    )
+    assert_equal "synth/onlyLegacy", plan_custom["chains"][0]["steps"][0]["effect_id"]
+    refute effects.key?("synth/onlyLegacy"), "1.x provider must not mutate 2.x effects"
 
     plan_2x = D.compile_dsl("search synth\nsolid().write(o0)\nrender(o0)", effects)
     assert_nil plan_2x["shaders"]
@@ -278,7 +418,7 @@ class TestContracts2x < Minitest::Test
     assert_equal "synth/shaders", plan_call["chains"][0]["steps"][0]["effect_id"]
   end
 
-  # ---- _id: state keying, duplicate refusal, and CpuRenderer state API ----
+  # ---- _id: grammar, S010 duplicate warning, dot-form keys, invocation-local host ----
 
   def test_element_id_state_keying_and_duplicate_rejection
     effects = R.meta["effects"]
@@ -290,9 +430,9 @@ class TestContracts2x < Minitest::Test
     assert_equal "src1", steps[0]["element_id"]
     assert_equal "inv1", steps[1]["element_id"]
 
-    # CpuRenderer identity-keyed state helpers.
+    # Render-local identity mapping uses id_<id>@<namespace>.<func> (dot, not slash).
     renderer = NoisemakerCpu::CpuRenderer.new
-    assert_equal "id_src1@synth/noise", NoisemakerCpu::CpuRenderer.key_of(steps[0], 0)
+    assert_equal "id_src1@synth.noise", NoisemakerCpu::CpuRenderer.key_of(steps[0], 0)
     unkeyed = { "kind" => "effect", "effect_id" => "synth/noise" }
     assert_equal "node_3", NoisemakerCpu::CpuRenderer.key_of(unkeyed, 3)
 
@@ -300,21 +440,39 @@ class TestContracts2x < Minitest::Test
     old_keys = renderer.state_keys_of(unkeyed, 0, spec)
     new_keys = renderer.state_keys_of({ "kind" => "effect", "effect_id" => "synth/cellularAutomata", "element_id" => "caA" }, 0, spec)
     assert_equal({ "global_ca_state" => "node_0_global_ca_state" }, old_keys)
-    assert_equal({ "global_ca_state" => "id_caA@synth/cellularAutomata_global_ca_state" }, new_keys)
-    renderer.state_buffers["node_0_global_ca_state"] = :buf
-    assert_equal true, renderer.move_state(old_keys, new_keys)
-    assert_equal :buf, renderer.state_buffers["id_caA@synth/cellularAutomata_global_ca_state"]
-    refute renderer.state_buffers.key?("node_0_global_ca_state")
+    assert_equal({ "global_ca_state" => "id_caA@synth.cellularAutomata_global_ca_state" }, new_keys)
 
-    # Duplicate _id:, empty _id:, and non-string _id: are refused.
+    # Invocation-local CPU host exposes no persistent state_buffers or move_state lifecycle.
+    refute_respond_to renderer, :move_state
+    refute_respond_to renderer, :state_buffers
+
+    # Duplicate _id: emits S010 warning, keeps positional key on the later element, and compiles.
+    dup_plan = nil
+    _out, err = capture_io do
+      dup_plan = D.compile_dsl(
+        "search synth, filter\nnoise(_id: \"dup\").invert(_id: \"dup\").write(o0)\nrender(o0)",
+        effects
+      )
+    end
+    assert_match(/S010/, err)
+    assert dup_plan["diagnostics"].any? { |d| d["code"] == "S010" && d["severity"] == "warning" }
+    dup_steps = dup_plan["chains"][0]["steps"]
+    assert_equal "dup", dup_steps[0]["element_id"]
+    assert_nil dup_steps[1]["element_id"]
+    assert_equal "id_dup@synth.noise", NoisemakerCpu::CpuRenderer.key_of(dup_steps[0], 0)
+    assert_equal "node_1", NoisemakerCpu::CpuRenderer.key_of(dup_steps[1], 1)
+
+    # Invalid _id: grammar (leading digit, spaces/hyphens, empty, non-string) refused with S001.
     [
-      "search synth, filter\nnoise(_id: \"dup\").invert(_id: \"dup\").write(o0)\nrender(o0)",
+      "search synth\nnoise(_id: \"9x\").write(o0)\nrender(o0)",
+      "search synth\nnoise(_id: \"a-b c\").write(o0)\nrender(o0)",
       "search synth\nnoise(_id: \"\").write(o0)\nrender(o0)",
       "search synth\nnoise(_id: 42).write(o0)\nrender(o0)",
     ].each do |bad|
-      assert_raises(D::Error, "expected refusal for: #{bad.inspect}") do
+      err_obj = assert_raises(D::Error, "expected S001 refusal for: #{bad.inspect}") do
         D.compile_dsl(bad, effects)
       end
+      assert_match(/S001/, err_obj.message)
     end
   end
 
@@ -405,7 +563,11 @@ class TestContracts2x < Minitest::Test
     assert_equal true, sm["inline_starter"]
     assert_equal "@current", sm["surfaces"]["tex"]
     assert_raises(D::Error, "shaders 1 rejects starter: true mixer mid-chain") do
-      D.compile_dsl("search synth, mixer\nshaders 1\nsolid().inlineMixer().write(o0)\nrender(o0)", catalog)
+      D.compile_dsl(
+        "search synth, mixer\nshaders 1\nsolid().inlineMixer().write(o0)\nrender(o0)",
+        catalog,
+        { legacy_shaders_provider: { "1" => { "resolved_version" => "1.0.271", "effects" => catalog } } }
+      )
     end
 
     # When firstTex is explicitly authored, incoming image fills secondTex instead.
@@ -545,15 +707,14 @@ class TestContracts2x < Minitest::Test
     legacy = { "func" => "solid", "passes" => [] }
     assert_equal legacy, port.assert_supported_portable_definition(legacy, "synth/solid")
 
-    # Portable v1 and v2 admitted.
-    v1 = { "format" => "noisemaker-portable-effect", "version" => 1, "passes" => [] }
-    v2 = { "format" => "noisemaker-portable-effect", "version" => 2, "passes" => { "main" => { "name" => "main" } } }
-    assert_equal v1, port.assert_supported_portable_definition(v1, "synth/v1")
+    # Portable v2 admitted; object-keyed passes retain key as pass name.
+    v2 = { "format" => "noisemaker-portable-effect", "version" => 2, "passes" => { "main" => { "program" => "main" } } }
     assert_equal v2, port.assert_supported_portable_definition(v2, "synth/v2")
-    assert_equal [{ "name" => "main" }], port.normalize_passes(v2["passes"])
+    assert_equal [{ "name" => "main", "program" => "main" }], port.normalize_passes(v2["passes"])
 
-    # Unsupported format or version fails closed.
+    # Unsupported format or version (including marked version 1) fails closed.
     [
+      { "format" => "noisemaker-portable-effect", "version" => 1 },
       { "format" => "other", "version" => 2 },
       { "format" => "noisemaker-portable-effect", "version" => 0 },
       { "format" => "noisemaker-portable-effect", "version" => 3 },
@@ -566,14 +727,17 @@ class TestContracts2x < Minitest::Test
       end
     end
 
-    # Direct API Parameters.normalize honors paramAliases (canonical wins).
+    # Direct API Parameters.normalize honors paramAliases (canonical wins) and emits deprecation warning.
     aliased_eff = {
       "namespace" => "filter",
       "func" => "testAlias",
       "params" => { "amount" => { "type" => "float", "default" => 0.5 } },
       "paramAliases" => { "strength" => "amount" },
     }
-    assert_in_delta 0.75, P.normalize(aliased_eff, { "strength" => 0.75 })["amount"], 1e-6
-    assert_in_delta 0.25, P.normalize(aliased_eff, { "strength" => 0.75, "amount" => 0.25 })["amount"], 1e-6
+    _out, warn_err = capture_io do
+      assert_in_delta 0.75, P.normalize(aliased_eff, { "strength" => 0.75 })["amount"], 1e-6
+      assert_in_delta 0.25, P.normalize(aliased_eff, { "strength" => 0.75, "amount" => 0.25 })["amount"], 1e-6
+    end
+    assert_match(/deprecated/, warn_err)
   end
 end

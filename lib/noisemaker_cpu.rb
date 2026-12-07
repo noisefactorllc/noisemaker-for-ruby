@@ -8,6 +8,7 @@
 
 require_relative "noisemaker_cpu/version"
 require_relative "noisemaker_cpu/portable"
+require_relative "noisemaker_cpu/legacy_1x"
 require_relative "noisemaker_cpu/uint_math"
 require_relative "noisemaker_cpu/texture_format"
 require_relative "noisemaker_cpu/surface"

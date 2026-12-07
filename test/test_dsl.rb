@@ -197,7 +197,8 @@ class TestDsl < Minitest::Test
         /Generator synth3d\/otherSeed must begin a chain/,
     }
     cases.each do |source, pattern|
-      assert_match pattern, err_str { D.compile_dsl(source, typed_effects) }
+      opts = source.include?("shaders 1") ? { legacy_shaders_provider: { "1" => { "resolved_version" => "1.0.271", "effects" => typed_effects } } } : nil
+      assert_match pattern, err_str { D.compile_dsl(source, typed_effects, opts) }
     end
   end
 
@@ -216,7 +217,8 @@ class TestDsl < Minitest::Test
         /nested loopBegin regions are not supported/,
     }
     cases.each do |source, pattern|
-      assert_match pattern, err_str { D.compile_dsl(source, typed_effects) }
+      opts = source.include?("shaders 1") ? { legacy_shaders_provider: { "1" => { "resolved_version" => "1.0.271", "effects" => typed_effects } } } : nil
+      assert_match pattern, err_str { D.compile_dsl(source, typed_effects, opts) }
     end
   end
 

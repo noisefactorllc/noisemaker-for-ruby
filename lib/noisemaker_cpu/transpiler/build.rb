@@ -416,7 +416,7 @@ module NoisemakerCpu
 
       # Construct and validate a complete bundle before touching the installed one.
       # Keep the old directory until the replacement has been installed successfully.
-      def self.build(ids, out_dir: nil, update_lock: false)
+      def self.build(ids, out_dir: nil, update_lock: false, includes: nil)
         raise ArgumentError, "select at least one effect" if ids.empty?
 
         out_dir = File.expand_path(out_dir || bundle_dir)
@@ -426,7 +426,7 @@ module NoisemakerCpu
         begin
           staged = File.join(work, "bundle")
           old = _read_json(File.join(out_dir, "bundle-lock.json")) || { "hashes" => {} }
-          build_staged(ids, staged, old, update_lock)
+          build_staged(ids, staged, old, update_lock, includes: includes)
           backup = File.join(work, "previous")
           begin
             File.rename(out_dir, backup) if File.exist?(out_dir)
@@ -451,7 +451,8 @@ module NoisemakerCpu
         end
       end
 
-      def self.build_staged(ids, out_dir, old, update_lock)
+      def self.build_staged(ids, out_dir, old, update_lock, includes: nil)
+        include_roots = [NoisemakerCpu::Transpiler::CDN.glsl_root].compact
         kdir = File.join(out_dir, "kernels", "ruby")
         FileUtils.mkdir_p(kdir)
         lock_path = File.join(out_dir, "bundle-lock.json")
@@ -509,12 +510,21 @@ module NoisemakerCpu
               end
               next
             end
-            stripped = glsl.strip
-            h = Digest::SHA256.hexdigest(stripped)
+            expanded, include_deps = NoisemakerCpu::Transpiler::Preprocess.expand_includes_with_deps(
+              glsl, includes: includes, roots: include_roots
+            )
+            h =
+              if include_deps.empty?
+                Digest::SHA256.hexdigest(expanded.strip)
+              else
+                NoisemakerCpu::Transpiler::Preprocess.compute_include_digest(key, glsl, include_deps)
+              end
             ruby_src =
               begin
                 adapted = _adapt_source(eid, p["program"], glsl)
-                norm = NoisemakerCpu::Transpiler::Preprocess.normalize(adapted, defines)
+                norm = NoisemakerCpu::Transpiler::Preprocess.normalize(
+                  adapted, defines, includes: includes, roots: include_roots
+                )
                 ast = NoisemakerCpu::Transpiler::Parser.parse(norm["source"])
                 ruby_src = NoisemakerCpu::Transpiler::Codegen.emit_ruby(
                   ast, norm["outputs"], norm["varyings"], eid, constant_divisors: defines

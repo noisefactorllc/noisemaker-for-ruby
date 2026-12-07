@@ -4,7 +4,7 @@ module NoisemakerCpu
   # Portable effect format admission and pass normalization.
   module Portable
     SUPPORTED_PORTABLE_FORMAT = "noisemaker-portable-effect"
-    SUPPORTED_PORTABLE_VERSIONS = [1, 2].freeze
+    SUPPORTED_PORTABLE_VERSIONS = [2].freeze
 
     # Validate that a Portable effect definition declares a supported format
     # and integer version. Legacy definitions without either field pass through.
@@ -27,10 +27,19 @@ module NoisemakerCpu
       definition
     end
 
-    # Normalize either an array or a Portable v2 object-keyed passes Hash to an Array.
+    # Normalize either an array or a Portable v2 object-keyed passes Hash to an Array,
+    # retaining each object key as the pass name when omitted.
     def self.normalize_passes(passes)
       return passes.dup if passes.is_a?(Array)
-      return passes.values if passes.is_a?(Hash)
+      if passes.is_a?(Hash)
+        return passes.map do |pass_name, pass_def|
+          if pass_def.is_a?(Hash) && !pass_def.key?("name")
+            { "name" => pass_name.to_s }.merge(pass_def)
+          else
+            pass_def
+          end
+        end
+      end
 
       []
     end

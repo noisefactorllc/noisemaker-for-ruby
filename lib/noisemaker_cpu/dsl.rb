@@ -46,9 +46,11 @@
 require "set"
 
 require_relative "automation"
+require_relative "legacy_1x"
 
 module NoisemakerCpu
   module DSL
+    ELEMENT_ID_RE = /\A[A-Za-z][A-Za-z0-9_]*\z/.freeze
     UNSUPPORTED_INPUT = Object.new.freeze
     VALUE_CALLS = %w[osc midi audio].freeze
     KEYWORDS = %w[search let render true false subchain].each_with_object({}) { |k, h| h[k] = true }.freeze
@@ -823,7 +825,7 @@ module NoisemakerCpu
     # renderer runs it before the step, as upstream's validator compiles the chain into
     # temporary steps ahead of the consuming effect.
     class Scope < Hash
-      attr_accessor :registry, :search, :pending, :inline_count, :legacy_1x, :seen_ids
+      attr_accessor :registry, :search, :pending, :inline_count, :legacy_1x, :seen_ids, :diagnostics
       # Names of the program's lets that a later statement declares. Reading one
       # before its let reports S003, as upstream's validator does.
       attr_accessor :pending_names
@@ -837,6 +839,7 @@ module NoisemakerCpu
         @inline_count = 0
         @pending_names = nil
         @seen_ids = Set.new
+        @diagnostics = []
       end
 
       def compile_inline_chain(chain)
@@ -1109,7 +1112,7 @@ module NoisemakerCpu
 
     # Split value parameters from surface bindings, plus optional `_id:` authoring key.
     # Renderer validates and coerces values for both direct calls and compiled DSL steps.
-    def self._normalize_effect_detailed(effect_id, spec, args, seen_ids = nil)
+    def self._normalize_effect_detailed(effect_id, spec, args, seen_ids = nil, diagnostics = nil)
       param_specs = spec["params"]
       param_names = spec["paramOrder"]
       aliases = spec["paramAliases"]
@@ -1141,11 +1144,21 @@ module NoisemakerCpu
           end
         if named && supplied == "_id"
           val = arg["value"]
-          unless val.is_a?(String) && !val.empty?
-            _throw('Parameter "_id" must be a non-empty string', arg["loc"])
+          unless val.is_a?(String) && ELEMENT_ID_RE.match?(val)
+            _throw('S001: Parameter "_id" must be an identifier matching /^[A-Za-z][A-Za-z0-9_]*$/', arg["loc"])
           end
           if seen_ids && seen_ids.include?(val)
-            _throw("Duplicate _id \"#{val}\" in program", arg["loc"])
+            warn "S010: Duplicate element id \"#{val}\"; keeping positional state key"
+            if diagnostics
+              diagnostics << {
+                "code" => "S010",
+                "severity" => "warning",
+                "message" => "Duplicate element id \"#{val}\"",
+                "loc" => arg["loc"],
+              }
+            end
+            element_id = nil
+            next
           end
           seen_ids.add(val) if seen_ids
           element_id = val
@@ -1369,7 +1382,9 @@ module NoisemakerCpu
           end
           has_image = true
         end
-        params, surfaces, provided, element_id = _normalize_effect_detailed(effect_id, spec, args, bindings.seen_ids)
+        params, surfaces, provided, element_id = _normalize_effect_detailed(
+          effect_id, spec, args, bindings.seen_ids, bindings.diagnostics
+        )
         inline_surface_target = nil
         if inline_starter
           # On 2.x, an inline starter fills its first unset compatible input in
@@ -1410,12 +1425,46 @@ module NoisemakerCpu
       { "steps" => steps, "loc" => chain["loc"] }
     end
 
+    def self._with_user_effects(edition_effects, host_effects)
+      return edition_effects unless host_effects.is_a?(Hash) && !host_effects.equal?(edition_effects)
+
+      user_entries = host_effects.select { |k, v| k.start_with?("user/") || (v.is_a?(Hash) && v["namespace"] == "user") }
+      return edition_effects if user_entries.empty?
+
+      edition_effects.merge(user_entries)
+    end
+
     def self.compile_dsl(source, effects, options = nil)
       options = {} unless options.is_a?(Hash)
       ast = parse_dsl(source, options)
       _throw("Missing required search directive", ast["loc"]) if ast["search"].empty?
 
-      bindings = Scope.new(effects, ast["search"], legacy_1x: !ast["shaders"].nil?)
+      active_effects = effects
+      shaders_edition = nil
+      unless ast["shaders"].nil?
+        resolved =
+          if options.key?("_resolved_legacy_edition") && options["_resolved_legacy_edition"]
+            options["_resolved_legacy_edition"]
+          else
+            has_provider = options.key?("legacy_shaders_provider") || options.key?(:legacy_shaders_provider)
+            provider =
+              if options.key?("legacy_shaders_provider")
+                options["legacy_shaders_provider"]
+              elsif options.key?(:legacy_shaders_provider)
+                options[:legacy_shaders_provider]
+              else
+                :default
+              end
+            Legacy1x.resolve(ast["shaders"], provider: has_provider ? provider : :default)
+          end
+        if resolved.nil?
+          _throw("No 1.x shader edition available for 'shaders #{ast['shaders']}'", ast["loc"])
+        end
+        shaders_edition = resolved
+        active_effects = _with_user_effects(resolved["effects"], effects)
+      end
+
+      bindings = Scope.new(active_effects, ast["search"], legacy_1x: !ast["shaders"].nil?)
       next_binding = 0
       declare_binding = lambda do |binding|
         value = binding["value"]
@@ -1473,13 +1522,22 @@ module NoisemakerCpu
         _throw("No render surface specified and no write() found - add render(oN) or write(oN)", ast["loc"])
       end
 
-      {
+      plan = {
         "search" => ast["search"].dup,
         "shaders" => ast["shaders"],
         "legacy_1x" => !ast["shaders"].nil?,
         "chains" => chains,
         "render_surface" => render_surface,
+        "diagnostics" => bindings.diagnostics,
       }
+      if shaders_edition
+        plan["shaders_edition"] = {
+          "requested_version" => shaders_edition["requested_version"],
+          "resolved_version" => shaders_edition["resolved_version"],
+          "precision" => shaders_edition["precision"],
+        }
+      end
+      plan
     end
 
     # Upstream `let x = noise` makes `x` an alias of the effect function, and

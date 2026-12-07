@@ -22,6 +22,7 @@ require_relative "overlay_gen"
 require_relative "automation"
 
 require_relative "dsl"
+require_relative "legacy_1x"
 require_relative "runtime"
 require_relative "surface"
 require_relative "texture_format"
@@ -91,6 +92,9 @@ module NoisemakerCpu
     end
 
     def self.meta
+      if (edition = NoisemakerCpu::Legacy1x.current_edition)
+        return edition["meta"]
+      end
       return @meta if @meta
 
       path = File.join(bundle_dir, "metadata.json")
@@ -103,6 +107,25 @@ module NoisemakerCpu
     end
 
     def self._kernel_for(key)
+      if (edition = NoisemakerCpu::Legacy1x.current_edition)
+        kernels = edition["kernels"]
+        return kernels[key] if kernels.is_a?(Hash) && kernels.key?(key)
+
+        kernel_files = edition["kernel_files"]
+        unless kernel_files.is_a?(Hash) && kernel_files.key?(key)
+          raise "legacy 1.x edition #{edition["resolved_version"]} has no bundled kernel for #{key}"
+        end
+
+        path = kernel_files[key]
+        return edition["kernel_cache"].get(key, lambda do
+          begin
+            File.read(path, encoding: "UTF-8")
+          rescue SystemCallError => e
+            raise "cannot read legacy 1.x kernel #{path}: #{e.message}"
+          end
+        end)
+      end
+
       @cache.get(key, lambda do
         fname = key.gsub(%r{[/:]}, "__")
         path = File.join(bundle_dir, "kernels", "ruby", "#{fname}.rb")
@@ -1318,7 +1341,27 @@ module NoisemakerCpu
     # write3d/effect steps over a named-surface map (o0..o7, volN/geoN, inline:N),
     # running one render_effect per effect step.
     def self.render_dsl(source, width: 512, height: 512, seed: 1, time: 0.0, external_textures: nil,
-      seed_surfaces: nil, external_inputs: nil)
+      seed_surfaces: nil, external_inputs: nil, legacy_shaders_provider: :default)
+      ast = NoisemakerCpu::DSL.parse_dsl(source)
+      unless ast["shaders"].nil?
+        edition = NoisemakerCpu::Legacy1x.resolve(ast["shaders"], provider: legacy_shaders_provider)
+        if edition.nil?
+          raise "No 1.x shader edition available to render 'shaders #{ast['shaders']}'"
+        end
+
+        return NoisemakerCpu::Legacy1x.with_edition(edition) do
+          surfaces = (seed_surfaces || {}).dup
+          plan = NoisemakerCpu::DSL.compile_dsl(source, edition["effects"], { "_resolved_legacy_edition" => edition })
+          plan["chains"].each do |chain|
+            _render_chain(chain, surfaces, external_textures, width, height, seed, time, external_inputs)
+          end
+          rendered = surfaces[plan["render_surface"]]
+          raise "Surface #{plan['render_surface']} has not been written" if rendered.nil?
+
+          rendered
+        end
+      end
+
       surfaces = (seed_surfaces || {}).dup
       plan = NoisemakerCpu::DSL.compile_dsl(source, meta["effects"])
       plan["chains"].each do |chain|
@@ -1332,7 +1375,7 @@ module NoisemakerCpu
   end
 
   class CpuRenderer
-    attr_reader :sink_manager, :state_buffers
+    attr_reader :sink_manager
 
     # Pass an isolated sink failure to the sink that threw it. A sink opts in
     # with an optional on_error(error) method, for example to end an output
@@ -1351,6 +1394,7 @@ module NoisemakerCpu
       element_id = step["element_id"]
       if element_id.is_a?(String) && !element_id.empty?
         op = step["effect_id"]
+        op = op.tr("/", ".") if op.is_a?(String)
         return op ? "id_#{element_id}@#{op}" : "id_#{element_id}"
       end
       "node_#{step_index}"
@@ -1368,27 +1412,10 @@ module NoisemakerCpu
       end
     end
 
-    def move_state(from_keys, to_keys)
-      return false unless from_keys.is_a?(Hash) && to_keys.is_a?(Hash)
-
-      moved = false
-      from_keys.each do |tex_name, old_key|
-        new_key = to_keys[tex_name]
-        next if new_key.nil? || new_key.empty? || old_key == new_key
-
-        if @state_buffers.key?(old_key)
-          @state_buffers[new_key] = @state_buffers.delete(old_key)
-          moved = true
-        end
-      end
-      moved
-    end
-
     def initialize(on_sink_error: nil)
       on_sink_error ||=
         ->(error, sink) { NoisemakerCpu::CpuRenderer.report_sink_error(error, sink) }
       @sink_manager = NoisemakerCpu::SinkManager.new(on_error: on_sink_error)
-      @state_buffers = {}
       @sink_descriptor = {
         "width" => 0, "height" => 0, "format" => "rgba8unorm",
         "colorSpace" => "srgb", "alphaMode" => "straight", "fps" => 60
