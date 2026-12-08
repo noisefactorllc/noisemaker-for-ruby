@@ -530,8 +530,15 @@ module NoisemakerCpu
       surface
     end
 
+    def self._shared_group_resource?(effect, name)
+      legacy_1x = !NoisemakerCpu::Legacy1x.current_edition.nil?
+      NoisemakerCpu::Iteration.shared_global_texture?(effect, name, legacy_1x: legacy_1x)
+    end
+
     def self._iteration_destination(name, state, states, width, height, pass: nil)
-      return _particle_destination(name, states, state, width, height) if NoisemakerCpu::Iteration.particle_state_name?(name)
+      if _shared_group_resource?(state["effect"], name) && name != "global_accum"
+        return _particle_destination(name, states, state, width, height)
+      end
 
       _destination(
         state["effect"], name, state["params"], width, height,
@@ -540,10 +547,10 @@ module NoisemakerCpu
     end
 
     def self._iteration_resource(name, state, states, group_resources, width, height)
-      if NoisemakerCpu::Iteration.particle_state_name?(name)
+      if _shared_group_resource?(state["effect"], name)
+        return group_resources[name] if name == "global_accum"
+
         group_resources[name] ||= _particle_destination(name, states, state, width, height).clear
-      elsif name == "global_accum"
-        group_resources[name]
       else
         state["resources"][name]
       end
@@ -552,7 +559,7 @@ module NoisemakerCpu
     def self._ensure_iteration_resources(state, width, height)
       eff = state["effect"]
       (eff["textures"] || {}).each_key do |name|
-        next if NoisemakerCpu::Iteration.particle_state_name?(name)
+        next if _shared_group_resource?(eff, name)
         next if state["resources"].key?(name)
 
         state["resources"][name] = _destination(eff, name, state["params"], width, height).clear
@@ -641,7 +648,7 @@ module NoisemakerCpu
             rendered.each_with_index do |surface, index|
               surface.format = destinations[index].format
               NoisemakerCpu::TextureFormat.quantize_texture(surface, surface.format)
-              if NoisemakerCpu::Iteration.particle_state_name?(mapped_names[index]) || mapped_names[index] == "global_accum"
+              if _shared_group_resource?(eff, mapped_names[index])
                 group_resources[mapped_names[index]] = surface
               else
                 resources[mapped_names[index]] = surface
@@ -694,7 +701,7 @@ module NoisemakerCpu
             end
             result.format = destination.format
             NoisemakerCpu::TextureFormat.quantize_texture(result, result.format)
-            if NoisemakerCpu::Iteration.particle_state_name?(output_name) || output_name == "global_accum"
+            if _shared_group_resource?(eff, output_name)
               group_resources[output_name] = result
             else
               resources[output_name] = result

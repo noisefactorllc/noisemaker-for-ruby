@@ -703,17 +703,20 @@ class TestContracts2x < Minitest::Test
     require_relative "../lib/noisemaker_cpu/portable"
     port = NoisemakerCpu::Portable
 
-    # Legacy (no format/version) passes through.
+    # Legacy (no format) passes through even if it carries unrelated version metadata.
     legacy = { "func" => "solid", "passes" => [] }
     assert_equal legacy, port.assert_supported_portable_definition(legacy, "synth/solid")
+    legacy_with_version = { "func" => "solid", "version" => 1, "passes" => [] }
+    assert_equal legacy_with_version, port.assert_supported_portable_definition(legacy_with_version, "synth/solid_v1")
 
     # Portable v2 admitted; object-keyed passes retain key as pass name.
     v2 = { "format" => "noisemaker-portable-effect", "version" => 2, "passes" => { "main" => { "program" => "main" } } }
     assert_equal v2, port.assert_supported_portable_definition(v2, "synth/v2")
     assert_equal [{ "name" => "main", "program" => "main" }], port.normalize_passes(v2["passes"])
 
-    # Unsupported format or version (including marked version 1) fails closed.
+    # Unsupported format or version (including explicit nil format or marked version 1) fails closed.
     [
+      { "format" => nil, "version" => 2 },
       { "format" => "noisemaker-portable-effect", "version" => 1 },
       { "format" => "other", "version" => 2 },
       { "format" => "noisemaker-portable-effect", "version" => 0 },
@@ -739,5 +742,119 @@ class TestContracts2x < Minitest::Test
       assert_in_delta 0.25, P.normalize(aliased_eff, { "strength" => 0.75, "amount" => 0.25 })["amount"], 1e-6
     end
     assert_match(/deprecated/, warn_err)
+  end
+
+  def test_2x_isolates_private_particle_globals_per_step_instance
+    effects = R.meta["effects"]
+    flow_def = effects["points/flow"]
+    render_def = effects["render/pointsRender"]
+    loop_begin_def = effects["render/loopBegin"]
+    loop_end_def = effects["render/loopEnd"]
+    mesh_render_def = effects["render/meshRender"]
+
+    %w[global_xyz global_vel global_rgba].each do |shared_name|
+      assert NoisemakerCpu::Iteration.shared_global_texture?(flow_def, shared_name, legacy_1x: false),
+             "expected #{shared_name} shared in 2.x"
+      assert NoisemakerCpu::Iteration.shared_global_texture?(render_def, shared_name, legacy_1x: false),
+             "expected #{shared_name} shared in 2.x"
+    end
+    assert NoisemakerCpu::Iteration.shared_global_texture?(loop_begin_def, "global_accum", legacy_1x: false)
+    assert NoisemakerCpu::Iteration.shared_global_texture?(loop_end_def, "global_accum", legacy_1x: false)
+    refute NoisemakerCpu::Iteration.shared_global_texture?(flow_def, "global_accum", legacy_1x: false)
+    assert NoisemakerCpu::Iteration.shared_global_texture?(mesh_render_def, "global_mesh0_positions", legacy_1x: false)
+    assert NoisemakerCpu::Iteration.shared_global_texture?(mesh_render_def, "global_mesh0_normals", legacy_1x: false)
+
+    %w[global_flow_base_color global_life_data global_points_trail].each do |private_name|
+      refute NoisemakerCpu::Iteration.shared_global_texture?(flow_def, private_name, legacy_1x: false),
+             "expected #{private_name} isolated per step in 2.x"
+      refute NoisemakerCpu::Iteration.shared_global_texture?(render_def, private_name, legacy_1x: false),
+             "expected #{private_name} isolated per step in 2.x"
+      assert NoisemakerCpu::Iteration.shared_global_texture?(flow_def, private_name, legacy_1x: true),
+             "expected #{private_name} shared under shaders 1 legacy_1x"
+    end
+
+    # Admitted Portable v2 user definition without cooperatingGroups must NOT share by coincidental name.
+    user_v2_no_groups = NoisemakerCpu::Portable.assert_supported_portable_definition(
+      {
+        "id" => "user/first", "namespace" => "user", "func" => "first",
+        "format" => "noisemaker-portable-effect", "version" => 2,
+        "textures" => { "global_accum" => { "width" => "screen", "height" => "screen" } },
+      },
+      "user/first"
+    )
+    %w[global_accum global_xyz global_mesh0_positions].each do |name|
+      refute NoisemakerCpu::Iteration.shared_global_texture?(user_v2_no_groups, name, legacy_1x: false)
+    end
+    refute NoisemakerCpu::Iteration.shared_global_texture?(
+      user_v2_no_groups.merge("cooperatingGroups" => []), "global_accum", legacy_1x: false
+    )
+    user_v2_explicit = user_v2_no_groups.merge(
+      "cooperatingGroups" => [{ "group" => "loop", "role" => "writer", "resources" => { "global_accum" => "write" } }]
+    )
+    assert NoisemakerCpu::Iteration.shared_global_texture?(user_v2_explicit, "global_accum", legacy_1x: false)
+    refute NoisemakerCpu::Iteration.shared_global_texture?(user_v2_explicit, "global_xyz", legacy_1x: false)
+
+    # Native 2.x metadata definitions and unrelated namespaces never infer legacy groups.
+    [
+      { "namespace" => "filter", "func" => "custom", "textures" => { "global_accum" => {} } },
+      { "namespace" => "render", "func" => "v2Loop", "loopRole" => "begin", "format" => "noisemaker-portable-effect", "version" => 2 },
+      { "namespace" => "points", "func" => "v2Flow", "tiling" => "none" },
+      { "namespace" => "render", "func" => "v2Render", "loopLevel" => "frame" },
+    ].each do |non_inferred|
+      refute NoisemakerCpu::Iteration.shared_global_texture?(non_inferred, "global_accum", legacy_1x: false)
+      refute NoisemakerCpu::Iteration.shared_global_texture?(non_inferred, "global_xyz", legacy_1x: false)
+    end
+
+    # End-to-end 2.x iteration group: two flow() and two pointsRender() steps
+    # share global_xyz/vel/rgba while keeping distinct per-step private buffers.
+    records = []
+    orig = R.method(:_run_iteration_step)
+    R.define_singleton_method(:_run_iteration_step) do |state, input, **kwargs|
+      group_res = kwargs[:group_resources]
+      before_step = state["resources"].transform_values(&:object_id)
+      before_group = group_res.transform_values(&:object_id)
+      res = orig.call(state, input, **kwargs)
+      records << {
+        "effect_id" => "#{state['effect']['namespace']}/#{state['effect']['func']}",
+        "step_in" => before_step,
+        "step_out" => state["resources"].transform_values(&:object_id),
+        "group_in" => before_group,
+        "group_out" => group_res.transform_values(&:object_id),
+      }
+      res
+    end
+    begin
+      out = R.render_dsl(
+        "search synth, render, points\n" \
+        "noise(seed: 1, speed: 0).pointsEmit(stateSize: 64, iterationCount: 2)" \
+        ".life().life().pointsRender().pointsRender().write(o0)\nrender(o0)",
+        width: 8, height: 8, seed: 1, time: 0.0
+      )
+    ensure
+      R.define_singleton_method(:_run_iteration_step, orig)
+    end
+
+    assert_equal 8, out.width
+    assert_equal 8, out.height
+    assert_equal 10, records.length
+    f0_life1, f0_life2 = records[1], records[2]
+    f0_pr1, f0_pr2 = records[3], records[4]
+    f1_life1, f1_life2 = records[6], records[7]
+    f1_pr1, f1_pr2 = records[8], records[9]
+
+    assert_equal f0_life1["group_out"]["global_xyz"], f0_life2["group_in"]["global_xyz"]
+    refute f0_life1["group_out"].key?("global_life_data")
+    refute f0_pr1["group_out"].key?("global_points_trail")
+    refute f0_life1["step_in"].key?("global_life_data")
+    refute f0_life2["step_in"].key?("global_life_data")
+    refute_equal f0_life1["step_out"]["global_life_data"], f0_life2["step_out"]["global_life_data"]
+    assert_equal f0_life1["step_out"]["global_life_data"], f1_life1["step_in"]["global_life_data"]
+    assert_equal f0_life2["step_out"]["global_life_data"], f1_life2["step_in"]["global_life_data"]
+
+    refute f0_pr1["step_in"].key?("global_points_trail")
+    refute f0_pr2["step_in"].key?("global_points_trail")
+    refute_equal f0_pr1["step_out"]["global_points_trail"], f0_pr2["step_out"]["global_points_trail"]
+    assert_equal f0_pr1["step_out"]["global_points_trail"], f1_pr1["step_in"]["global_points_trail"]
+    assert_equal f0_pr2["step_out"]["global_points_trail"], f1_pr2["step_in"]["global_points_trail"]
   end
 end

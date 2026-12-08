@@ -3,6 +3,8 @@
 module NoisemakerCpu
   module Iteration
     PARTICLE_STATE_PATTERN = /\Aglobal_(?:xyz|vel|rgba|life_data)\z|\Aglobal_.*_trail\z|\Aglobal_[a-z]+_base_color\z/
+    LEGACY_MESH_GLOBAL_PATTERN = /\Aglobal_mesh\d+_(?:positions|normals)\z/
+    SHARED_PARTICLE_RESOURCES = %w[global_xyz global_vel global_rgba].freeze
     DELTA_TIME = 1.0 / 600
 
     def self.particle_state_name?(name)
@@ -11,8 +13,8 @@ module NoisemakerCpu
 
     # Look up a declared cooperating-group entry covering `tex_name`.
     # Effects share a `global_*` texture only when they declare the same group
-    # and resource in `cooperatingGroups` (or belong to the built-in particle,
-    # loop, or mesh scopes on bundled 1.x definitions that predate the field).
+    # and resource in `cooperatingGroups` (or, strictly for pre-metadata built-in
+    # `points`/`render` definitions, belong to the built-in particle/loop/mesh families).
     def self.cooperating_group_for(definition, tex_name)
       return nil unless definition.is_a?(Hash) && tex_name.is_a?(String)
 
@@ -24,16 +26,29 @@ module NoisemakerCpu
       end
     end
 
-    def self.shared_global_texture?(definition, tex_name)
+    def self._allows_legacy_builtin_group_inference?(definition)
+      return false unless definition.is_a?(Hash)
+      return false if !definition["cooperatingGroups"].nil? ||
+                      !definition["format"].nil? ||
+                      !definition["tiling"].nil? ||
+                      !definition["loopLevel"].nil?
+
+      %w[points render].include?(definition["namespace"])
+    end
+
+    def self.shared_global_texture?(definition, tex_name, legacy_1x: false)
       return false unless tex_name.is_a?(String) && tex_name.start_with?("global_")
-      return true unless cooperating_group_for(definition, tex_name).nil?
+      if legacy_1x
+        return tex_name == "global_accum" || particle_state_name?(tex_name) || LEGACY_MESH_GLOBAL_PATTERN.match?(tex_name)
+      end
+      return false unless definition.is_a?(Hash)
+      return !cooperating_group_for(definition, tex_name).nil? if definition["cooperatingGroups"].is_a?(Array)
+      return false unless _allows_legacy_builtin_group_inference?(definition)
 
-      # Built-in fallback for bundled 1.x definitions lacking cooperatingGroups:
-      # only particle, loop accumulator, and mesh buffers are shared. Private
-      # simulation globals such as global_ca_state / global_rd_state stay isolated.
-      return false if definition.is_a?(Hash) && definition["cooperatingGroups"].is_a?(Array)
+      return true if SHARED_PARTICLE_RESOURCES.include?(tex_name)
+      return %w[begin end].include?(definition["loopRole"]) if tex_name == "global_accum"
 
-      particle_state_name?(tex_name) || tex_name == "global_accum" || tex_name.start_with?("global_mesh0_")
+      LEGACY_MESH_GLOBAL_PATTERN.match?(tex_name)
     end
 
     def self.wrap01(value)

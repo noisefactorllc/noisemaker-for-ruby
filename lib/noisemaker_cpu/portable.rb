@@ -7,13 +7,15 @@ module NoisemakerCpu
     SUPPORTED_PORTABLE_VERSIONS = [2].freeze
 
     # Validate that a Portable effect definition declares a supported format
-    # and integer version. Legacy definitions without either field pass through.
+    # and integer version. Legacy non-portable definitions omitting `format`
+    # pass through unchanged regardless of unrelated `version` metadata.
     def self.assert_supported_portable_definition(definition, effect_id = "<effect>")
       raise ArgumentError, "#{effect_id}: effect definition must be a Hash" unless definition.is_a?(Hash)
 
+      return definition unless definition.key?("format")
+
       fmt = definition["format"]
       version = definition["version"]
-      return definition if fmt.nil? && version.nil?
 
       unless fmt == SUPPORTED_PORTABLE_FORMAT
         raise ArgumentError, "#{effect_id}: unsupported portable format #{fmt.inspect}"
