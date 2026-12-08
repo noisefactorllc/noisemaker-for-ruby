@@ -730,6 +730,45 @@ class TestContracts2x < Minitest::Test
       end
     end
 
+    # Authoritative tiling-spec and loopLevel validation.
+    ok_overlap = {
+      "format" => "noisemaker-portable-effect", "version" => 2,
+      "tiling" => "overlap",
+      "samplingRadius" => {
+        "max" => [
+          { "px" => 4, "renderScale" => true },
+          { "param" => "radius", "scale" => 1.5, "add" => 1, "min" => 0, "max" => 16, "abs" => true, "renderScale" => true },
+        ],
+      },
+      "loopLevel" => "noise",
+      "globals" => { "radius" => { "type" => "float", "default" => 2 } },
+    }
+    assert_equal ok_overlap, port.assert_supported_portable_definition(ok_overlap, "user/ok_overlap")
+    ok_none = { "format" => "noisemaker-portable-effect", "version" => 2, "tiling" => "none", "tilingReason" => "stateful", "loopLevel" => "exact" }
+    assert_equal ok_none, port.assert_supported_portable_definition(ok_none, "user/ok_none")
+
+    [
+      { "tiling" => "seamless" },
+      { "tiling" => "overlap" },
+      { "tiling" => "overlap", "samplingRadius" => 1, "tilingReason" => "nope" },
+      { "tiling" => "overlap", "samplingRadius" => -1 },
+      { "tiling" => "overlap", "samplingRadius" => {} },
+      { "tiling" => "overlap", "globals" => { "r" => { "type" => "float" } }, "samplingRadius" => { "px" => 2, "param" => "r" } },
+      { "tiling" => "overlap", "globals" => { "r" => { "type" => "float" } }, "samplingRadius" => { "param" => "missing" } },
+      { "tiling" => "overlap", "globals" => { "r" => { "type" => "float" } }, "samplingRadius" => { "param" => "r", "min" => 5, "max" => 2 } },
+      { "tiling" => "overlap", "samplingRadius" => { "max" => [] } },
+      { "tiling" => "exact", "samplingRadius" => 2 },
+      { "tiling" => "exact", "tilingReason" => "nope" },
+      { "tiling" => "none" },
+      { "tiling" => "none", "tilingReason" => "stateful", "samplingRadius" => 1 },
+      { "samplingRadius" => 1 },
+      { "loopLevel" => "frame" },
+    ].each do |extra|
+      assert_raises(ArgumentError, "expected refusal for #{extra.inspect}") do
+        port.assert_supported_portable_definition({ "format" => "noisemaker-portable-effect", "version" => 2 }.merge(extra), "user/bad_tiling")
+      end
+    end
+
     # Direct API Parameters.normalize honors paramAliases (canonical wins) and emits deprecation warning.
     aliased_eff = {
       "namespace" => "filter",
@@ -798,8 +837,8 @@ class TestContracts2x < Minitest::Test
     [
       { "namespace" => "filter", "func" => "custom", "textures" => { "global_accum" => {} } },
       { "namespace" => "render", "func" => "v2Loop", "loopRole" => "begin", "format" => "noisemaker-portable-effect", "version" => 2 },
-      { "namespace" => "points", "func" => "v2Flow", "tiling" => "none" },
-      { "namespace" => "render", "func" => "v2Render", "loopLevel" => "frame" },
+      { "namespace" => "points", "func" => "v2Flow", "tiling" => "none", "tilingReason" => "stateful" },
+      { "namespace" => "render", "func" => "v2Render", "loopLevel" => "noise" },
     ].each do |non_inferred|
       refute NoisemakerCpu::Iteration.shared_global_texture?(non_inferred, "global_accum", legacy_1x: false)
       refute NoisemakerCpu::Iteration.shared_global_texture?(non_inferred, "global_xyz", legacy_1x: false)
