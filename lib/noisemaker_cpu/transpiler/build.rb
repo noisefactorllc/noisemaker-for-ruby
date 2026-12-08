@@ -137,9 +137,14 @@ module NoisemakerCpu
           '(\1 - 2.0 * floor((\1 + 1.0) * 0.5))'
         )
         if effect_id == "synth/navierStokes" && program == "nsSplat"
-          source = _replace_source_once(effect_id, source,
-            "return fract(sin(x * 12.9898) * 43758.5453);",
-            "return fract(float(float(sin(float(float(x) * 12.9898))) * 43758.5453));")
+          legacy_hash = "return fract(sin(x * 12.9898) * 43758.5453);"
+          if source.include?(legacy_hash)
+            source = _replace_source_once(effect_id, source,
+              legacy_hash,
+              "return fract(float(float(sin(float(float(x) * 12.9898))) * 43758.5453));")
+          elsif !(source.include?("nm_rand_f32(") && source.include?("nm_seed_u32("))
+            raise "#{effect_id}: seeded or boundary source changed"
+          end
         end
         if effect_id == "filter/scatter" && program == "scatterJitter"
           # Upstream 7aa54b54 derives the jitter from the integer PCG3D hash of

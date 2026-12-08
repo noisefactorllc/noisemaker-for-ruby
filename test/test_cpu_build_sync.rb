@@ -53,6 +53,15 @@ class TestCpuBuildSync < Minitest::Test
       void main() { fragColor = vec4(hash11(x)); }
     GLSL
     assert_equal [0.484375] * 4, render_probe("synth/navierStokes", "nsSplat", source, "x" => 31.37)
+
+    # 2.x nsSplat uses shared integer hashing (nm_seed_u32 / nm_rand_f32) instead of hash11.
+    source_2x = "uint s = nm_seed_u32(seed);\nfloat r = nm_rand_f32(s, 0u);"
+    assert_equal source_2x, Build._adapt_source("synth/navierStokes", "nsSplat", source_2x)
+
+    # Unrecognized drift still fails closed.
+    assert_raises(RuntimeError) do
+      Build._adapt_source("synth/navierStokes", "nsSplat", "float r = 0.0;")
+    end
   end
 
   def test_mirror_wrap_retains_small_coordinates
