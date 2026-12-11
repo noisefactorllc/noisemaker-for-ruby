@@ -3,8 +3,8 @@
 # Mirror of the CPU port's non-finite parameter validation coverage
 # (noisemaker-for-cpu test/dsl-nonfinite-params.test.js), adapted to Ruby /
 # minitest. Upstream's validator passes a non-finite Number argument (or a
-# JSON-cloned let-bound one: null for the infinities and NaN, 0 for -0)
-# through bool (value !== 0) and member/palette validation; the direct API
+# structurally cloned let-bound one, which keeps its exact value) through
+# bool (value !== 0) and member/palette validation; the direct API
 # keeps rejecting them. Runtime rendering tolerates the passed-through
 # values exactly as the oracle kernels do.
 
@@ -14,10 +14,11 @@ require_relative "../lib/noisemaker_cpu/renderer"
 
 # GAP-097. The pinned reference compiler (noisemaker, as recorded in the issue
 # 74 evidence: REF ridges=true / channel=Infinity / channel=null / index=Infinity
-# lines) evaluates a bool parameter from a Number argument with `value !== 0`,
-# passes a direct non-finite Number through member/palette validation, and
-# resolves a `let`-bound non-finite Number to its JSON-serialized form (null,
-# with -0 becoming 0). The port matched float/int handling this way and must
+# lines) evaluates a bool parameter from a Number argument with `value !== 0`
+# and passes a direct non-finite Number through member/palette validation. Its
+# validator clones a `let`-bound value with a structural copy, so a let-bound
+# -0, NaN or infinity keeps its exact value (the earlier JSON round trip turned
+# -0 into 0 and non-finite values into null). The port matches this and must
 # not raise DslError on these arguments either.
 
 D = NoisemakerCpu::DSL
@@ -88,36 +89,36 @@ class TestDslNonfiniteParams < Minitest::Test
     end
   end
 
-  def test_member_parameters_pass_non_finite_numbers_through_and_json_clone_let_bound_ones
+  def test_member_parameters_pass_non_finite_numbers_through_and_keep_let_bound_ones
     NON_FINITE.each do |literal, expected|
       CASES.select { |entry| entry[:type] == "member" }.each do |entry|
         direct = port_param(entry[:template].sub("V", literal), entry[:port_id], entry[:param])
         assert_same_kind expected, direct, "#{entry[:label]}: #{literal}"
         bound = case_programs(bound: true, value: literal).find { |item| item[:port_id] == entry[:port_id] }
-        assert_nil port_param(bound[:source], entry[:port_id], entry[:param]),
-                   "#{entry[:label]}: let x = #{literal}"
+        assert_same_kind expected, port_param(bound[:source], entry[:port_id], entry[:param]),
+                         "#{entry[:label]}: let x = #{literal}"
       end
     end
-    bound_zero = port_param(case_programs(bound: true, value: "-0").find { |item| item[:port_id] == "filter/channel" }[:source],
+    bound_zero = port_param(case_programs(bound: true, value: "-0.0").find { |item| item[:port_id] == "filter/channel" }[:source],
                             "filter/channel", "channel")
-    assert_equal 0, bound_zero
-    assert_instance_of Integer, bound_zero
+    assert_predicate bound_zero, :zero?
+    assert_operator 1.0 / bound_zero, :<, 0
   end
 
-  def test_palette_parameters_pass_non_finite_numbers_through_and_json_clone_let_bound_ones
+  def test_palette_parameters_pass_non_finite_numbers_through_and_keep_let_bound_ones
     NON_FINITE.each do |literal, expected|
       CASES.select { |entry| entry[:type] == "palette" }.each do |entry|
         direct = port_param(entry[:template].sub("V", literal), entry[:port_id], entry[:param])
         assert_same_kind expected, direct, "#{entry[:label]}: #{literal}"
         bound = case_programs(bound: true, value: literal).find { |item| item[:port_id] == entry[:port_id] }
-        assert_nil port_param(bound[:source], entry[:port_id], entry[:param]),
-                   "#{entry[:label]}: let x = #{literal}"
+        assert_same_kind expected, port_param(bound[:source], entry[:port_id], entry[:param]),
+                         "#{entry[:label]}: let x = #{literal}"
       end
     end
-    bound_zero = port_param(case_programs(bound: true, value: "-0").find { |item| item[:port_id] == "filter/palette" }[:source],
+    bound_zero = port_param(case_programs(bound: true, value: "-0.0").find { |item| item[:port_id] == "filter/palette" }[:source],
                             "filter/palette", "index")
-    assert_equal 0, bound_zero
-    assert_instance_of Integer, bound_zero
+    assert_predicate bound_zero, :zero?
+    assert_operator 1.0 / bound_zero, :<, 0
   end
 
   def assert_same_kind(expected, actual, message)

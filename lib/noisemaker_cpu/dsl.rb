@@ -1222,17 +1222,6 @@ module NoisemakerCpu
       resolved.is_a?(HexColor) ? resolved : value
     end
 
-    # A let-bound non-finite Number argument resolves to the JSON clone (upstream
-    # substitutes a `let` value through its serialized form): null for
-    # Infinity/-Infinity/NaN and 0 for -0. A directly written literal keeps its
-    # own value.
-    def self._json_clone_number(value)
-      return nil unless value.finite?
-      return 0 if value.zero? && 1.0 / value < 0
-
-      value
-    end
-
     def self._resolve_arg_value(node, bindings, value)
       return value unless value.is_a?(Numeric)
 
@@ -1243,7 +1232,7 @@ module NoisemakerCpu
       binding = bindings[node["name"]]
       return value unless binding && binding["kind"] == "value"
 
-      _json_clone_number(value)
+      value
     end
 
     def self._resolve_args(args, bindings, call = nil, spec = nil)
