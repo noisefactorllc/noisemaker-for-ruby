@@ -852,6 +852,17 @@ module NoisemakerCpu
       raise "unknown effect '#{effect_id}' (not in bundle)" if eff.nil?
       params = Parameters.normalize(eff, params)
       inputs = inputs.transform_keys(&:to_s)
+      # A caller may pass a surface under its alias name (filter/lighting's
+      # heightMap). Carry the value, including an explicit nil that unbinds
+      # it, to the canonical sampler name the passes read.
+      if (aliases = eff["paramAliases"]).is_a?(Hash)
+        aliases.each do |old_key, new_key|
+          next unless inputs.key?(old_key)
+
+          inputs[new_key] = inputs[old_key] unless inputs.key?(new_key)
+          inputs.delete(old_key)
+        end
+      end
       return _render_iterated_effect(eff, params, inputs, width: width, height: height, seed: seed, time: time) if eff["iterated"]
       if %w[volume-generator volume-filter volume-renderer].include?(eff["domain"])
         return _render_typed_effect(eff, params, inputs, width: width, height: height, seed: seed, time: time)

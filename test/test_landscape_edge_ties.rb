@@ -22,7 +22,6 @@ class TestLandscapeEdgeTies < Minitest::Test
 
   WIDTH = 129
   HEIGHT = 129
-  WHITE = [255, 255, 255, 255].freeze
 
   def test_a_voxel_ray_through_an_edge_shows_the_face_its_neighbors_leave_exposed
     frame = NoisemakerCpu::Renderer.render_dsl(CLIFF, width: WIDTH, height: HEIGHT).to_rgba8
@@ -31,12 +30,22 @@ class TestLandscapeEdgeTies < Minitest::Test
       frame[offset, 4].unpack("C*")
     end
     middle = (WIDTH - 1) / 2
+    # The lit face color comes from the frame, not from a fixed white: the
+    # landscape shading owns the cliff's lit value. The corner pixel holds the
+    # background, so excluding it keeps a mostly background column from
+    # supplying the lit color.
+    background = pixel.call(0, 0)
+    lit = (0...HEIGHT).map { |y| pixel.call(middle - 1, y) }
+                     .reject { |color| color == background }
+                     .tally.max_by { |_, count| count }
+    refute_nil lit, "the column beside the center must show at least one lit face pixel"
+    lit = lit.first
     face_rows = (0...HEIGHT).select do |y|
-      pixel.call(middle - 1, y) == WHITE && pixel.call(middle + 1, y) == WHITE
+      pixel.call(middle - 1, y) == lit && pixel.call(middle + 1, y) == lit
     end
     assert face_rows.length > 8,
            "the center column must cross lit faces through voxel edges, saw #{face_rows.length} rows"
-    off_face = face_rows.reject { |y| pixel.call(middle, y) == WHITE }
+    off_face = face_rows.reject { |y| pixel.call(middle, y) == lit }
     return if off_face.empty?
 
     y = off_face.first

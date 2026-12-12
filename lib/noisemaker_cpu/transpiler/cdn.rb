@@ -600,6 +600,16 @@ module NoisemakerCpu
         match && match[1]
       end
 
+      # The effect id is authoritative: a definition that omits its own
+      # namespace or func field must not leave a caller with a bare category
+      # in an error message or a missing pass record.
+      def self._fill_identity(effect_id, result)
+        namespace, func = effect_id.split("/", 2)
+        result["namespace"] = namespace
+        result["func"] = func
+        result
+      end
+
       def self.fetch_effect(effect_id, version = nil)
         version ||= CDN_VERSION
         # Cache the EXTRACTED data as JSON (no raw CDN .js ever hits disk).
@@ -612,7 +622,7 @@ module NoisemakerCpu
           end
           _add_cpu_iteration_metadata(effect_id, result)
           _apply_pinned_glsl_root(effect_id, result)
-          return result
+          return _fill_identity(effect_id, result)
         end
 
         bundle = _fetch_text("#{CDN_BASE}/#{version}/effects/#{effect_id}.js")
@@ -660,6 +670,7 @@ module NoisemakerCpu
         # The cache is written as JSON, so paramOrder is stored explicitly --
         # a raw-text key scan on re-read would see whatever order JSON.parse
         # happened to preserve, not necessarily the CDN bundle's own order.
+        _fill_identity(effect_id, result)
         _write_file(cache, JSON.generate(result))
         result
       end

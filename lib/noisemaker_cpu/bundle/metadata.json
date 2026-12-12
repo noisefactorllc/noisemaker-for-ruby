@@ -321,7 +321,7 @@
     },
     "classicNoisedeck/colorLab": {
       "namespace": "classicNoisedeck",
-      "func": null,
+      "func": "colorLab",
       "kind": "filter",
       "domain": "image",
       "params": {
@@ -844,7 +844,7 @@
     },
     "classicNoisedeck/fractal": {
       "namespace": "classicNoisedeck",
-      "func": null,
+      "func": "fractal",
       "kind": "generator",
       "domain": "image",
       "params": {
@@ -1690,7 +1690,7 @@
     },
     "classicNoisedeck/shapeMixer": {
       "namespace": "classicNoisedeck",
-      "func": null,
+      "func": "shapeMixer",
       "kind": "filter",
       "domain": "image",
       "params": {
@@ -2044,7 +2044,7 @@
     },
     "classicNoisedeck/shapes3d": {
       "namespace": "classicNoisedeck",
-      "func": null,
+      "func": "shapes3d",
       "kind": "filter",
       "domain": "image",
       "params": {
@@ -5281,7 +5281,7 @@
     },
     "filter/fibers": {
       "namespace": "filter",
-      "func": null,
+      "func": "fibers",
       "kind": "filter",
       "domain": "image",
       "params": {
@@ -11061,7 +11061,7 @@
     },
     "filter/scratches": {
       "namespace": "filter",
-      "func": null,
+      "func": "scratches",
       "kind": "filter",
       "domain": "image",
       "params": {
@@ -12410,7 +12410,7 @@
     },
     "filter/strayHair": {
       "namespace": "filter",
-      "func": null,
+      "func": "strayHair",
       "kind": "filter",
       "domain": "image",
       "params": {
@@ -13585,7 +13585,7 @@
     },
     "filter/text": {
       "namespace": "filter",
-      "func": null,
+      "func": "text",
       "kind": "filter",
       "domain": "image",
       "params": {
@@ -20349,7 +20349,7 @@
     },
     "render/meshLoader": {
       "namespace": "render",
-      "func": null,
+      "func": "meshLoader",
       "kind": "filter",
       "domain": "image",
       "params": {},
