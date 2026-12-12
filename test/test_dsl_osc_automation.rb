@@ -475,6 +475,8 @@ class TestUnsupportedRealtimeInput < Minitest::Test
 
     [["noise(scaleX: osc(type: \"sine\")).write(o0)", "String literal not allowed for osc() type: 'sine'"],
      ["let s = \"sine\"\nnoise(scaleX: osc(type: s)).write(o0)", "String literal not allowed for osc() type: 'sine'"],
+     ["noise(scaleX: osc(type: \"\")).write(o0)", "String literal not allowed for osc() type: '[String]'"],
+     ["noise(scaleX: osc(type: \"type\")).write(o0)", "String literal not allowed for osc() type\n"],
      ["noise(scaleX: osc(oscKind.sine, foo: 1)).write(o0)", "unknown parameter 'foo'"]].each do |body, message|
       error = assert_raises(NoisemakerCpu::DSL::Error) { compile_program(body) }
       assert_includes error.message, message

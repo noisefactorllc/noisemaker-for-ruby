@@ -941,7 +941,8 @@ module NoisemakerCpu
       raw_type = fields.key?("type") ? _evaluate_value(fields["type"], bindings, depth + 1, resolving, raw_type_meta) : 0
       if raw_type.is_a?(String) && raw_type_meta["fromString"]
         base_message = "String literal not allowed for osc() type"
-        message = raw_type && !base_message.include?(raw_type) ? "#{base_message}: '#{raw_type}'" : base_message
+        label = raw_type.empty? ? "[String]" : raw_type
+        message = base_message.include?(label) ? base_message : "#{base_message}: '#{label}'"
         type_loc = fields["type"]["loc"] if fields["type"].is_a?(Hash)
         _throw(message, type_loc || call["loc"], "S001")
       end
