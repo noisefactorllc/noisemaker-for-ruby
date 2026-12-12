@@ -3,7 +3,7 @@ run_pixel = lambda do |ctx, out|
   rt = ctx.rt
   u = ctx.uniforms
   g = {}
-  lum__vec3 = toSampleUV__vec2 = cellAvgColor3x3__vec2 = main__void = nil
+  lum__vec3 = sampleInputAt__vec2_ivec2 = cellAvgColor3x3__vec2_ivec2 = main__void = nil
   _retc = nil
   _u_inputTex = ctx.texture_binding('inputTex')
   _u_resolution = u.key?('resolution') ? u['resolution'] : rt.construct(2, 0.0)
@@ -17,12 +17,16 @@ run_pixel = lambda do |ctx, out|
     c = rt.copy(c, 'float')
     return rt.dot(c, rt.construct(3, rt.f(0.2125999927520752), rt.f(0.71520000696182251), rt.f(0.072200000286102295)))
   end
-  toSampleUV__vec2 = lambda do |globalPixelPos|
+  sampleInputAt__vec2_ivec2 = lambda do |globalPixelPos, maxCoord|
     globalPixelPos = rt.copy(globalPixelPos, 'float')
-    return rt.component_wise('clamp', rt.construct(2, rt.fdiv(((globalPixelPos[0]) - (_u_tileOffset[0])), _u_resolution[0]), rt.fdiv(((globalPixelPos[1]) - (_u_tileOffset[1])), _u_resolution[1])), rt.f(0), rt.f(1))
+    maxCoord = rt.copy(maxCoord, 'int')
+    coord = nil
+    coord = rt.component_wise('clamp', rt.binary('-', rt.construct(2, rt.construct(2, rt.component_wise('floor', globalPixelPos)), 'int'), rt.construct(2, rt.construct(2, _u_tileOffset), 'int'), 2, 'int'), rt.construct(2, rt.i(0), 'int'), maxCoord)
+    return rt.texel_fetch(_u_inputTex, coord, rt.i(0))
   end
-  cellAvgColor3x3__vec2 = lambda do |centerPx|
+  cellAvgColor3x3__vec2_ivec2 = lambda do |centerPx, maxCoord|
     centerPx = rt.copy(centerPx, 'float')
+    maxCoord = rt.copy(maxCoord, 'int')
     __hoistv1 = nil; _for0_first = nil; _for1_first = nil; i = nil; j = nil; p = nil; sp = nil; sum = nil
     sp = rt.binary('*', _u_squareSize, rt.f(0.25), 1, 'float')
     sum = rt.construct(4, rt.f(0))
@@ -47,22 +51,22 @@ run_pixel = lambda do |ctx, out|
           break
         end
         p = rt.construct(2, rt.binary_raw('+', centerPx, rt.binary_raw('*', rt.construct_raw(2, rt.construct(1, i), rt.construct(1, j)), sp, 2, 'float'), 2, 'float'))
-        __hoistv1 = rt.texture(_u_inputTex, toSampleUV__vec2.call(p)); sum[0] = rt.f32(rt.binary('+', sum[0], __hoistv1[0], 1, 'float')); sum[1] = rt.f32(rt.binary('+', sum[1], __hoistv1[1], 1, 'float')); sum[2] = rt.f32(rt.binary('+', sum[2], __hoistv1[2], 1, 'float')); sum[3] = rt.f32(rt.binary('+', sum[3], __hoistv1[3], 1, 'float'))
+        __hoistv1 = sampleInputAt__vec2_ivec2.call(p, maxCoord); sum[0] = rt.f32(rt.binary('+', sum[0], __hoistv1[0], 1, 'float')); sum[1] = rt.f32(rt.binary('+', sum[1], __hoistv1[1], 1, 'float')); sum[2] = rt.f32(rt.binary('+', sum[2], __hoistv1[2], 1, 'float')); sum[3] = rt.f32(rt.binary('+', sum[3], __hoistv1[3], 1, 'float'))
       end
     end
     return rt.construct(4, rt.binary_raw('*', sum, rt.f(0.1111111119389534), 4, 'float'))
   end
   main__void = lambda do
-    a = nil; bevelMul = nil; cellCenter = nil; cellColor = nil; cellIdxF = nil; dBottom = nil; dLeft = nil; dMin = nil; dRight = nil; dTop = nil; dh = nil; edgeNormal = nil; globalCoord = nil; h = nil; hNeighbor = nil; imgCenter = nil; lightDir = nil; localPx = nil; neighborCenter = nil; neighborIdx = nil; relPx = nil; result = nil; rimPx = nil; signTerm = nil; srcOwn = nil; topFaceShade = nil; uv = nil
+    a = nil; bevelMul = nil; cellCenter = nil; cellColor = nil; cellIdxF = nil; dBottom = nil; dLeft = nil; dMin = nil; dRight = nil; dTop = nil; dh = nil; edgeNormal = nil; globalCoord = nil; h = nil; hNeighbor = nil; imgCenter = nil; lightDir = nil; localPx = nil; maxCoord = nil; neighborCenter = nil; neighborIdx = nil; relPx = nil; result = nil; rimPx = nil; signTerm = nil; srcOwn = nil; topFaceShade = nil
+    maxCoord = rt.binary('-', rt.texture_size(_u_inputTex), rt.construct(2, rt.i(1), 'int'), 2, 'int')
     globalCoord = rt.construct(2, rt.binary_raw('+', rt.swizzle(ctx.frag_coord, 'xy'), _u_tileOffset, 2, 'float'))
-    uv = rt.construct(2, rt.fdiv(rt.swizzle(ctx.frag_coord, 'xy'), _u_resolution))
-    srcOwn = rt.texture(_u_inputTex, uv)
+    srcOwn = rt.texel_fetch(_u_inputTex, rt.component_wise('clamp', rt.construct(2, rt.construct(2, rt.swizzle(ctx.frag_coord, 'xy')), 'int'), rt.construct(2, rt.i(0), 'int'), maxCoord), rt.i(0))
     imgCenter = rt.construct(2, rt.binary_raw('*', _u_fullResolution, rt.f(0.5), 2, 'float'))
     relPx = rt.construct(2, rt.binary_raw('-', globalCoord, imgCenter, 2, 'float'))
     cellIdxF = rt.component_wise('floor', rt.construct(2, rt.fdiv(relPx[0], _u_squareSize), rt.fdiv(relPx[1], _u_squareSize)))
     localPx = rt.construct(2, rt.binary_raw('-', relPx, rt.binary_raw('*', cellIdxF, _u_squareSize, 2, 'float'), 2, 'float'))
     cellCenter = rt.construct(2, rt.binary_raw('+', imgCenter, rt.binary_raw('*', rt.binary_raw('+', cellIdxF, rt.f(0.5), 2, 'float'), _u_squareSize, 2, 'float'), 2, 'float'))
-    cellColor = rt.swizzle(cellAvgColor3x3__vec2.call(cellCenter), 'rgb')
+    cellColor = rt.swizzle(cellAvgColor3x3__vec2_ivec2.call(cellCenter, maxCoord), 'rgb')
     h = lum__vec3.call(cellColor)
     topFaceShade = rt.binary('+', rt.f(0.89999997615814209), rt.binary('*', rt.f(0.20000000298023224), rt.binary('-', h, rt.f(0.5), 1, 'float'), 1, 'float'), 1, 'float')
     rimPx = rt.binary('*', rt.f(0.15000000596046448), _u_squareSize, 1, 'float')
@@ -101,7 +105,7 @@ run_pixel = lambda do |ctx, out|
         end
       end
       neighborCenter = rt.construct(2, rt.binary_raw('+', imgCenter, rt.binary_raw('*', rt.binary_raw('+', neighborIdx, rt.f(0.5), 2, 'float'), _u_squareSize, 2, 'float'), 2, 'float'))
-      hNeighbor = lum__vec3.call(rt.swizzle(cellAvgColor3x3__vec2.call(neighborCenter), 'rgb'))
+      hNeighbor = lum__vec3.call(rt.swizzle(cellAvgColor3x3__vec2_ivec2.call(neighborCenter, maxCoord), 'rgb'))
       dh = rt.binary('-', h, hNeighbor, 1, 'float')
       a = rt.component_wise('radians', _u_lightAngle)
       lightDir = rt.construct(2, rt.component_wise('cos', a), rt.component_wise('sin', a))

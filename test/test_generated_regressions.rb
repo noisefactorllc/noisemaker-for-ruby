@@ -12,7 +12,7 @@ class TestGeneratedRegressions < Minitest::Test
       "render(o0)",
       width: 8, height: 8, time: 0.25
     )
-    assert_equal "0665d7edb18d3e61a4e6731369c881b045145ca6d0a709ccf070319b0a6f8dc7",
+    assert_equal "800dd44f9f0fff87585ff05e1b54d9bbf4fd2855ebdb08b571b46a8e15f9fe02",
                  Digest::SHA256.hexdigest(result.to_rgba8)
   end
 

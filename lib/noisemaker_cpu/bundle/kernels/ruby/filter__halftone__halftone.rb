@@ -3,7 +3,7 @@ run_pixel = lambda do |ctx, out|
   rt = ctx.rt
   u = ctx.uniforms
   g = {}
-  lum__vec3 = tonemap2__float_vec3_vec3 = rgbToCmyk__vec3 = rotate2D__vec2_float = boxBlur3__vec2_vec2 = cellSampleFromRuv__vec2_float_vec2 = halftoneCoverage__float_float_float = roundDotCoverage__vec2_float_float = main__void = nil
+  lum__vec3 = tonemap2__float_vec3_vec3 = rgbToCmyk__vec3 = rotate2D__vec2_float = boxBlur3__vec2_vec2_vec2_ivec2 = cellSampleFromRuv__vec2_float_vec2_vec2_ivec2 = halftoneCoverage__float_float_float = roundDotCoverage__vec2_float_float = main__void = nil
   _retc = nil
   _u__MODE = u.key?('MODE') ? u['MODE'] : 0
   _u__PATTERN = u.key?('PATTERN') ? u['PATTERN'] : 0
@@ -50,10 +50,13 @@ run_pixel = lambda do |ctx, out|
     si = rt.component_wise('sin', a)
     return rt.construct(2, rt.matrix_mult(rt.construct(4, co, rt.unary('-', si), si, co), v, 2))
   end
-  boxBlur3__vec2_vec2 = lambda do |uv, texel|
-    uv = rt.copy(uv, 'float')
-    texel = rt.copy(texel, 'float')
-    __hoistv1 = nil; _for0_first = nil; _for1_first = nil; o = nil; sum = nil; x = nil; y = nil
+  boxBlur3__vec2_vec2_vec2_ivec2 = lambda do |fullUV, fullSize, fullTexel, maxCoord|
+    fullUV = rt.copy(fullUV, 'float')
+    fullSize = rt.copy(fullSize, 'float')
+    fullTexel = rt.copy(fullTexel, 'float')
+    maxCoord = rt.copy(maxCoord, 'int')
+    __hoistv1 = nil; _for0_first = nil; _for1_first = nil; coord = nil; o = nil; offsetI = nil; sampleUV = nil; sum = nil; x = nil; y = nil
+    offsetI = rt.construct(2, rt.construct(2, _u_tileOffset), 'int')
     sum = rt.construct(3, rt.f(0))
     y = rt.unary('-', rt.i(1))
     _for0_first = true
@@ -75,20 +78,24 @@ run_pixel = lambda do |ctx, out|
         unless rt.bool(rt.binary('<=', x, rt.i(1)))
           break
         end
-        o = rt.construct(2, rt.binary_raw('*', rt.construct_raw(2, rt.construct(1, x), rt.construct(1, y)), texel, 2, 'float'))
-        __hoistv1 = rt.swizzle(rt.texture(_u_inputTex, rt.component_wise('clamp', rt.construct(2, ((uv[0]) + (o[0])), ((uv[1]) + (o[1]))), rt.f(0), rt.f(1))), 'rgb'); sum[0] = rt.f32(rt.binary('+', sum[0], __hoistv1[0], 1, 'float')); sum[1] = rt.f32(rt.binary('+', sum[1], __hoistv1[1], 1, 'float')); sum[2] = rt.f32(rt.binary('+', sum[2], __hoistv1[2], 1, 'float'))
+        o = rt.construct(2, rt.binary_raw('*', rt.construct_raw(2, rt.construct(1, x), rt.construct(1, y)), fullTexel, 2, 'float'))
+        sampleUV = rt.component_wise('clamp', rt.construct(2, ((fullUV[0]) + (o[0])), ((fullUV[1]) + (o[1]))), rt.f(0), rt.f(1))
+        coord = rt.component_wise('clamp', rt.binary('-', rt.construct(2, rt.construct(2, rt.component_wise('floor', rt.construct(2, ((sampleUV[0]) * (fullSize[0])), ((sampleUV[1]) * (fullSize[1]))))), 'int'), offsetI, 2, 'int'), rt.construct(2, rt.i(0), 'int'), maxCoord)
+        __hoistv1 = rt.swizzle(rt.texel_fetch(_u_inputTex, coord, rt.i(0)), 'rgb'); sum[0] = rt.f32(rt.binary('+', sum[0], __hoistv1[0], 1, 'float')); sum[1] = rt.f32(rt.binary('+', sum[1], __hoistv1[1], 1, 'float')); sum[2] = rt.f32(rt.binary('+', sum[2], __hoistv1[2], 1, 'float'))
       end
     end
     return rt.construct(3, rt.binary_raw('/', sum, rt.f(9), 3, 'float'))
   end
-  cellSampleFromRuv__vec2_float_vec2 = lambda do |ruv, angleDeg, texel|
+  cellSampleFromRuv__vec2_float_vec2_vec2_ivec2 = lambda do |ruv, angleDeg, fullSize, fullTexel, maxCoord|
     ruv = rt.copy(ruv, 'float')
-    texel = rt.copy(texel, 'float')
+    fullSize = rt.copy(fullSize, 'float')
+    fullTexel = rt.copy(fullTexel, 'float')
+    maxCoord = rt.copy(maxCoord, 'int')
     cellCenterGc = nil; cellId = nil; cellUV = nil
     cellId = rt.construct(2, rt.binary('+', rt.component_wise('floor', ruv), rt.f(0.5), 2, 'float'))
     cellCenterGc = rotate2D__vec2_float.call(rt.construct(2, ((cellId[0]) * (_u_frequency)), ((cellId[1]) * (_u_frequency))), rt.unary('-', angleDeg))
-    cellUV = rt.component_wise('clamp', rt.construct(2, rt.fdiv(((cellCenterGc[0]) - (_u_tileOffset[0])), _u_resolution[0]), rt.fdiv(((cellCenterGc[1]) - (_u_tileOffset[1])), _u_resolution[1])), rt.f(0), rt.f(1))
-    return boxBlur3__vec2_vec2.call(cellUV, texel)
+    cellUV = rt.component_wise('clamp', rt.construct(2, ((cellCenterGc[0]) / (fullSize[0])), ((cellCenterGc[1]) / (fullSize[1]))), rt.f(0), rt.f(1))
+    return boxBlur3__vec2_vec2_vec2_ivec2.call(cellUV, fullSize, fullTexel, maxCoord)
   end
   halftoneCoverage__float_float_float = lambda do |d, value, sharpnessPct|
     aa = nil; softness = nil; spot = nil
@@ -112,11 +119,13 @@ run_pixel = lambda do |ctx, out|
     return rt.binary('*', rt.binary('-', rt.f(1), rt.component_wise('smoothstep', rt.unary('-', centerAA), centerAA, rt.binary('-', centerDistance, inkRadius, 1, 'float')), 1, 'float'), resolvedInk, 1, 'float')
   end
   main__void = lambda do
-    alpha = nil; center = nil; d = nil; dotOffset = nil; globalCoord = nil; ink = nil; inkC = nil; inkK = nil; inkM = nil; inkY = nil; off = nil; rd = nil; ruv = nil; ruvC = nil; ruvK = nil; ruvM = nil; ruvY = nil; screened = nil; texel = nil; uv = nil; valC = nil; valK = nil; valM = nil; valY = nil; value = nil
+    alpha = nil; center = nil; d = nil; dotOffset = nil; fullSize = nil; fullTexel = nil; globalCoord = nil; ink = nil; inkC = nil; inkK = nil; inkM = nil; inkY = nil; maxCoord = nil; off = nil; rd = nil; ruv = nil; ruvC = nil; ruvK = nil; ruvM = nil; ruvY = nil; screened = nil; texDims = nil; valC = nil; valK = nil; valM = nil; valY = nil; value = nil
+    texDims = rt.texture_size(_u_inputTex)
+    maxCoord = rt.binary('-', texDims, rt.construct(2, rt.i(1), 'int'), 2, 'int')
+    fullSize = rt.construct(2, (rt.bool(rt.binary('>', rt.swizzle(_u_fullResolution, 'x'), rt.f(0))) ? (_u_fullResolution) : (rt.construct(2, texDims))))
+    fullTexel = rt.construct(2, rt.fdiv(rt.f(1), fullSize))
     globalCoord = rt.construct(2, rt.binary_raw('+', rt.swizzle(ctx.frag_coord, 'xy'), _u_tileOffset, 2, 'float'))
-    uv = rt.construct(2, rt.fdiv(rt.swizzle(ctx.frag_coord, 'xy'), _u_resolution))
-    texel = rt.construct(2, rt.fdiv(rt.f(1), _u_resolution))
-    alpha = rt.swizzle(rt.texture(_u_inputTex, uv), 'a')
+    alpha = rt.swizzle(rt.texel_fetch(_u_inputTex, rt.component_wise('clamp', rt.construct(2, rt.construct(2, rt.swizzle(ctx.frag_coord, 'xy')), 'int'), rt.construct(2, rt.i(0), 'int'), maxCoord), rt.i(0)), 'a')
     d = rt.f(0.0)
     dotOffset = rt.construct(2, 0.0)
     inkC = rt.f(0.0)
@@ -138,10 +147,10 @@ run_pixel = lambda do |ctx, out|
       ruvM = rt.construct(2, rt.fdiv(rotate2D__vec2_float.call(globalCoord, _u_magentaAngle), _u_frequency))
       ruvY = rt.construct(2, rt.fdiv(rotate2D__vec2_float.call(globalCoord, _u_yellowAngle), _u_frequency))
       ruvK = rt.construct(2, rt.fdiv(rotate2D__vec2_float.call(globalCoord, _u_blackAngle), _u_frequency))
-      valC = rt.swizzle(rgbToCmyk__vec3.call(cellSampleFromRuv__vec2_float_vec2.call(ruvC, _u_cyanAngle, texel)), 'r')
-      valM = rt.swizzle(rgbToCmyk__vec3.call(cellSampleFromRuv__vec2_float_vec2.call(ruvM, _u_magentaAngle, texel)), 'g')
-      valY = rt.swizzle(rgbToCmyk__vec3.call(cellSampleFromRuv__vec2_float_vec2.call(ruvY, _u_yellowAngle, texel)), 'b')
-      valK = rt.swizzle(rgbToCmyk__vec3.call(cellSampleFromRuv__vec2_float_vec2.call(ruvK, _u_blackAngle, texel)), 'a')
+      valC = rt.swizzle(rgbToCmyk__vec3.call(cellSampleFromRuv__vec2_float_vec2_vec2_ivec2.call(ruvC, _u_cyanAngle, fullSize, fullTexel, maxCoord)), 'r')
+      valM = rt.swizzle(rgbToCmyk__vec3.call(cellSampleFromRuv__vec2_float_vec2_vec2_ivec2.call(ruvM, _u_magentaAngle, fullSize, fullTexel, maxCoord)), 'g')
+      valY = rt.swizzle(rgbToCmyk__vec3.call(cellSampleFromRuv__vec2_float_vec2_vec2_ivec2.call(ruvY, _u_yellowAngle, fullSize, fullTexel, maxCoord)), 'b')
+      valK = rt.swizzle(rgbToCmyk__vec3.call(cellSampleFromRuv__vec2_float_vec2_vec2_ivec2.call(ruvK, _u_blackAngle, fullSize, fullTexel, maxCoord)), 'a')
       inkC = roundDotCoverage__vec2_float_float.call(rt.construct(2, rt.f32(((rt.component_wise('fract', ruvC[0])) - (rt.f(0.5)))), rt.f32(((rt.component_wise('fract', ruvC[1])) - (rt.f(0.5))))), valC, _u_sharpness)
       inkM = roundDotCoverage__vec2_float_float.call(rt.construct(2, rt.f32(((rt.component_wise('fract', ruvM[0])) - (rt.f(0.5)))), rt.f32(((rt.component_wise('fract', ruvM[1])) - (rt.f(0.5))))), valM, _u_sharpness)
       inkY = roundDotCoverage__vec2_float_float.call(rt.construct(2, rt.f32(((rt.component_wise('fract', ruvY[0])) - (rt.f(0.5)))), rt.f32(((rt.component_wise('fract', ruvY[1])) - (rt.f(0.5))))), valY, _u_sharpness)
@@ -158,13 +167,13 @@ run_pixel = lambda do |ctx, out|
       rd = rt.f(0.0)
       ruv = rt.construct(2, 0.0)
       if rt.bool(rt.binary('==', _u__PATTERN, rt.i(2)))
-        center = rt.construct(2, rt.binary_raw('*', _u_fullResolution, rt.f(0.5), 2, 'float'))
-        value = rt.binary('-', rt.f(1), lum__vec3.call(boxBlur3__vec2_vec2.call(uv, texel)), 1, 'float')
+        center = rt.construct(2, rt.binary_raw('*', fullSize, rt.f(0.5), 2, 'float'))
+        value = rt.binary('-', rt.f(1), lum__vec3.call(boxBlur3__vec2_vec2_vec2_ivec2.call(rt.construct(2, rt.fdiv(globalCoord[0], fullSize[0]), rt.fdiv(globalCoord[1], fullSize[1])), fullSize, fullTexel, maxCoord)), 1, 'float')
         rd = rt.fdiv(rt.length(rt.binary_raw('-', globalCoord, center, 2, 'float')), _u_frequency)
         d = rt.component_wise('abs', rt.binary('-', rt.component_wise('fract', rd), rt.f(0.5), 1, 'float'))
       else
         ruv = rt.construct(2, rt.fdiv(rotate2D__vec2_float.call(globalCoord, _u_monoAngle), _u_frequency))
-        value = rt.binary('-', rt.f(1), lum__vec3.call(cellSampleFromRuv__vec2_float_vec2.call(ruv, _u_monoAngle, texel)), 1, 'float')
+        value = rt.binary('-', rt.f(1), lum__vec3.call(cellSampleFromRuv__vec2_float_vec2_vec2_ivec2.call(ruv, _u_monoAngle, fullSize, fullTexel, maxCoord)), 1, 'float')
         off = rt.construct(2, rt.binary('-', rt.component_wise('fract', ruv), rt.f(0.5), 2, 'float'))
         dotOffset.replace((off).map { |c| rt.f32(c) })
         if rt.bool(rt.binary('==', _u__PATTERN, rt.i(1)))

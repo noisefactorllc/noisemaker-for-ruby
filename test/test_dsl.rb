@@ -118,10 +118,10 @@ class TestDsl < Minitest::Test
 
   def test_compile_effect_id_resolved_through_search
 
-    plan = D.compile_dsl("search synth, mixer\nnoise().cellSplit(tex: o1).write(o0)\nrender(o0)", EFFECTS)
+    plan = D.compile_dsl("search synth, mixer\nnoise().cellSplit(blendTex: o1).write(o0)\nrender(o0)", EFFECTS)
     step = plan["chains"][0]["steps"][1]
     assert_equal "mixer/cellSplit", step["effect_id"]
-    assert_equal ["surface", "o1"], step["surfaces"]["tex"]
+    assert_equal ["surface", "o1"], step["surfaces"]["blendTex"]
   end
 
   def test_compile_render_surface_defaults_to_last_write

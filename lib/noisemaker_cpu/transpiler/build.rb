@@ -131,6 +131,8 @@ module NoisemakerCpu
       end
 
       def self._adapt_source(effect_id, program, source)
+        source = _lower_noise_simplex(source)
+        source = _lower_murmur_nm_hash(source)
         source = _lower_seeded_lattice_hashes(effect_id, program, source)
         source = source.gsub(
           /\bmod\(\s*([A-Za-z_]\w*(?:\.[xyzw]{1,4})?)\s*\+\s*1\.0\s*,\s*2\.0\s*\)\s*-\s*1\.0\b/,
@@ -341,12 +343,6 @@ module NoisemakerCpu
 
           source = adapted
         end
-        if effect_id == "filter/temporalAberration" && program == "temporalAberration"
-          return source.gsub(
-            /slots\[(\d+)\]\s*=\s*\(s\.a\s*<\s*0\.5\)\s*\?\s*cur\s*:\s*s\s*;/,
-            'if (s.a >= 0.5) { slots[\1] = s; }'
-          )
-        end
         source
       end
 
@@ -354,6 +350,84 @@ module NoisemakerCpu
         raise "#{effect_id}: seeded or boundary source changed" unless source.scan(from).length == 1
 
         source.sub(from, to)
+      end
+
+      SIMPLEX_HEADER = "float simplexRaw(vec2 st, vec2 freq, float s) {"
+      SIMPLEX_UV = "    vec2 uv = st * freq;\n    uv.x += s;"
+      SIMPLEX_X0 = "    vec2 x0 = uv - i + dot(i, C.xx);"
+
+      def self._lower_noise_simplex(source)
+        body = source[/float simplexRaw\(vec2 st, vec2 freq, float s\) \{[\s\S]*?\n\}/]
+        return source if body.nil? || !body.include?(SIMPLEX_UV) || !body.include?(SIMPLEX_X0)
+        return source if source.include?("simplexRawWithUvX")
+
+        with_uvx = body
+          .sub(SIMPLEX_HEADER, "float simplexRawWithUvX(vec2 st, vec2 freq, float uvX) {")
+          .sub(SIMPLEX_UV, "    vec2 uv = vec2(uvX, float(st.y * freq.y));")
+          .sub(SIMPLEX_X0, "    vec2 x0 = vec2(float(uv.x - i.x), float(uv.y - i.y)) + dot(i, C.xx);")
+        wrappers = [
+          "float simplexRaw(vec2 st, vec2 freq, float s) {",
+          "    return simplexRawWithUvX(st, freq, float(float(st.x * freq.x) + s));",
+          "}",
+          "float simplexValueWithUvX(vec2 st, vec2 freq, float uvX, float blend) {",
+          "    return periodicFunction(map(simplexRawWithUvX(st, freq, uvX), -1.0, 1.0, 0.0, 1.0) - blend);",
+          "}",
+        ].join("\n")
+        out = source.sub(body, "#{with_uvx}\n#{wrappers}")
+
+        octave_plain = [
+          "    color.r = value(st, freq, s, blend);",
+          "    color.g = value(st, freq, s + 10.0, blend);",
+          "    color.b = value(st, freq, s + 20.0, blend);",
+        ].join("\n")
+        octave_uvx = [
+          "    if (NOISE_TYPE == 10) {",
+          "        float baseX = float(float(st.x * freq.x) + s);",
+          "        color.r = simplexValueWithUvX(st, freq, baseX, blend);",
+          "        color.g = simplexValueWithUvX(st, freq, float(baseX + 10.0), blend);",
+          "        color.b = simplexValueWithUvX(st, freq, float(baseX + 20.0), blend);",
+          "        return color;",
+          "    }",
+          octave_plain,
+        ].join("\n")
+        raise "synth/noise: generate_octave source changed" unless out.include?(octave_plain)
+
+        out = out.sub(octave_plain, octave_uvx)
+
+        layer = [
+          "        vec3 layer = vec3(",
+          "            simplexRaw(st, baseFreq, octSeed),",
+          "            simplexRaw(st, baseFreq, octSeed + 10.0),",
+          "            simplexRaw(st, baseFreq, octSeed + 20.0)",
+          "        );",
+        ].join("\n")
+        layer_uvx = [
+          "        float baseX = float(float(st.x * baseFreq.x) + octSeed);",
+          "        vec3 layer = vec3(",
+          "            simplexRawWithUvX(st, baseFreq, baseX),",
+          "            simplexRawWithUvX(st, baseFreq, float(baseX + 10.0)),",
+          "            simplexRawWithUvX(st, baseFreq, float(baseX + 20.0))",
+          "        );",
+        ].join("\n")
+        raise "synth/noise: multires layer source changed" unless out.include?(layer)
+
+        out = out.sub(layer, layer_uvx)
+        periodic = "    return cos(p * TAU) * 0.5 + 0.5;"
+        periodic_f32 = "    return cos(float(p * TAU)) * 0.5 + 0.5;"
+        out.include?(periodic) ? out.sub(periodic, periodic_f32) : out
+      end
+
+      def self._lower_murmur_nm_hash(source)
+        murmur = /uint h = \(x \^ \(x >> 15u\)\) \* 0x85ebca6bu;\s*return h \^ \(h >> 13u\);/
+        return source unless source.match?(murmur)
+
+        body = source
+        body = body.gsub(/\b(h0|hC)\s*>>\s*(\d+)u\b/) do
+          "nm_ushr_u32(#{Regexp.last_match(1)}, #{Regexp.last_match(2)}u)"
+        end
+        body.gsub(/\bnm_seed_u32\(\s*seed\s*\)\s*\*\s*(0x[0-9a-fA-F]+u|\d+u)\b/) do
+          "nm_imul_u32(nm_seed_u32(seed), #{Regexp.last_match(1)})"
+        end
       end
 
       def self._lower_seeded_lattice_hashes(effect_id, program, source)
@@ -506,7 +580,7 @@ module NoisemakerCpu
                   "outputs" => pass_outputs(p),
                   "uniforms" => (p["uniforms"] || {}),
                 }
-                %w[repeat blend clear drawMode count countUniform type entryPoint drawBuffers conditions viewport].each do |field|
+                %w[repeat blend clear drawMode count countUniform type entryPoint drawBuffers conditions viewport defines].each do |field|
                   pass_record[field] = p[field] unless p[field].nil?
                 end
                 passes << pass_record
@@ -636,7 +710,7 @@ module NoisemakerCpu
               "outputs" => pass_outputs(p),
               "uniforms" => (p["uniforms"] || {}),
             }
-            %w[repeat blend clear drawMode count countUniform type entryPoint drawBuffers conditions viewport].each do |field|
+            %w[repeat blend clear drawMode count countUniform type entryPoint drawBuffers conditions viewport defines].each do |field|
               pass_record[field] = p[field] unless p[field].nil?
             end
             passes << pass_record

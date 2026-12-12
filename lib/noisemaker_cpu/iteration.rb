@@ -61,11 +61,23 @@ module NoisemakerCpu
       %w[read write read3d write3d].include?(step["kind"])
     end
 
+    # The authority's steps always carry every defaulted parameter, so a
+    # missing `speed` means "the definition default applies". Recover it from
+    # the definition for steps whose params hold only the authored arguments.
+    def self._param_default(step, name)
+      params = step["params"] || {}
+      return params[name] if params.key?(name)
+
+      spec = ((step["definition"] || {})["params"] || {})[name]
+      spec.is_a?(Hash) ? spec["default"] : nil
+    end
+
     def self._animated_image_generator?(step)
       definition = step["definition"] || {}
+      speed = _param_default(step, "speed")
       definition["kind"] == "generator" && (definition["domain"] || "image") == "image" &&
         definition["iterated"] != true &&
-        step["params"].key?("speed") && step["params"]["speed"] != 0
+        !speed.nil? && !(speed.is_a?(Numeric) && speed.zero?)
     end
 
     def self.time_for(render_time, iteration_count, index)
@@ -90,7 +102,19 @@ module NoisemakerCpu
 
           open_loop["steps"] << step
           if step.dig("definition", "loopRole") == "end"
-            groups << open_loop
+            # An animated image generator that directly precedes a positive
+            # loop group joins it, so the group re-renders it at each rewound
+            # iteration time (src/runtime/iteration.js withAnimatedInput).
+            loop_steps = open_loop["steps"]
+            previous = groups.last
+            requested = _param_default(loop_steps[0], "iterationCount")
+            positive = requested.is_a?(Numeric) ? requested > 0 : true
+            if positive && previous && previous["steps"].length == 1 && previous["iterated"] != true &&
+               _animated_image_generator?(previous["steps"][0])
+              groups.pop
+              loop_steps = [previous["steps"][0], *loop_steps]
+            end
+            groups << { "steps" => loop_steps, "iterated" => true, "loop" => true }
             open_loop = nil
           end
           next

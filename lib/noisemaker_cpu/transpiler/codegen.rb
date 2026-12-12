@@ -2229,6 +2229,23 @@ module NoisemakerCpu
         "reflect" => ->(_g, c, a) { ["rt.reflect(#{c[0]}, #{c[1]})", a[0][1]] },
         "refract" => ->(_g, c, a) { ["rt.refract(#{c[0]}, #{c[1]}, #{c[2]})", a[0][1]] },
         "pcg3d" => ->(_g, c, _a) { ["rt.pcg3d(#{c[0]})", TYPE["uvec3"]] },
+        "nm_hash_u32" => ->(_g, c, _a) { ["rt.nm_hash_u32(#{c[0]})", TYPE["uint"]] },
+        "nm_murmur_u32" => ->(_g, c, _a) { ["rt.nm_murmur_u32(#{c[0]})", TYPE["uint"]] },
+        "nm_ushr_u32" => ->(_g, c, _a) { ["rt.nm_ushr_u32(#{c[0]}, #{c[1]})", TYPE["uint"]] },
+        "nm_imul_u32" => ->(_g, c, _a) { ["rt.nm_imul_u32(#{c[0]}, #{c[1]})", TYPE["uint"]] },
+        "nm_hash_uvec2" => ->(_g, c, _a) { ["rt.nm_hash_uvec2(#{c[0]})", TYPE["uint"]] },
+        "nm_hash_uvec3" => ->(_g, c, _a) { ["rt.nm_hash_uvec3(#{c[0]})", TYPE["uint"]] },
+        "nm_hash_uvec4" => ->(_g, c, _a) { ["rt.nm_hash_uvec4(#{c[0]})", TYPE["uint"]] },
+        "nm_pcg3d" => ->(_g, c, _a) { ["rt.pcg3d(#{c[0]})", TYPE["uvec3"]] },
+        "nm_hash_to_unorm" => ->(_g, c, _a) { ["rt.nm_hash_to_unorm(#{c[0]})", FLOAT] },
+        "nm_seed_u32" => ->(_g, c, _a) { ["rt.nm_seed_u32(#{c[0]})", TYPE["uint"]] },
+        "nm_rand_u32" => ->(_g, c, _a) { ["rt.nm_rand_u32(#{c[0]}, #{c[1]})", TYPE["uint"]] },
+        "nm_rand_f32" => ->(_g, c, _a) { ["rt.nm_rand_f32(#{c[0]}, #{c[1]})", FLOAT] },
+        "nm_lattice_i32" => ->(_g, c, _a) { ["rt.nm_lattice_i32(#{c[0]})", TYPE["int"]] },
+        "nm_lattice_ivec2" => ->(_g, c, _a) { ["rt.nm_lattice_ivec2(#{c[0]})", TYPE["ivec2"]] },
+        "nm_lattice_ivec3" => ->(_g, c, _a) { ["rt.nm_lattice_ivec3(#{c[0]})", TYPE["ivec3"]] },
+        "nm_cell_hash2" => ->(_g, c, _a) { ["rt.nm_cell_hash2(#{c[0]}, #{c[1]})", TYPE["uint"]] },
+        "nm_cell_hash3" => ->(_g, c, _a) { ["rt.nm_cell_hash3(#{c[0]}, #{c[1]})", TYPE["uint"]] },
         "cpu_cell3d_hash_result" => ->(_g, c, _a) { ["rt.cpu_cell3d_hash_result(#{c[0]})", TYPE["vec3"]] },
         "cpu_noise3d_hash4" => ->(_g, c, _a) { ["rt.cpu_noise3d_hash4(#{c[0]}, #{c[1]})", FLOAT] },
         "cpu_perlin_hash3" => ->(_g, c, _a) { ["rt.cpu_perlin_hash3(#{c[0]}, #{c[1]})", FLOAT] },
@@ -2246,6 +2263,20 @@ module NoisemakerCpu
         "cpu_uvec2" => ->(_g, c, _a) { ["rt.construct(2, #{c.join(", ")}, 'uint')", TYPE["uvec2"]] },
         "cpu_uvec3" => ->(_g, c, _a) { ["rt.construct(3, #{c.join(", ")}, 'uint')", TYPE["uvec3"]] },
       }.freeze
+
+      # The procedural film shaders (filter/fibers, filter/strayHair,
+      # filter/scratches) define a local `nm_hash_u32` with the short murmur
+      # body. The oracle keeps that body inline (ToInt32 shifts, 32-bit seed
+      # multiply); route it to the matching u32 native instead of the shared
+      # PCG helper of the same name.
+      def _short_murmur_nm_hash?(name)
+        (@overloads[name] || []).any? do |fn|
+          node = fn["node"]
+          next false unless node["ret"] == "uint" && node["params"].length == 1
+          text = node.inspect
+          text.include?("0x85ebca6bu") && text.include?("15u") && text.include?("13u")
+        end
+      end
 
       def _murmur_finalizer?(name)
         (@overloads[name] || []).any? do |fn|
@@ -2280,6 +2311,7 @@ module NoisemakerCpu
           @uses_deriv = true
           return ["rt.#{name}(#{codes[0]})", args[0][1]]
         end
+        return ["rt.nm_murmur_u32(#{codes[0]})", TYPE["uint"]] if name == "nm_hash_u32" && _short_murmur_nm_hash?(name)
         return ["rt.hash_uint(#{codes[0]})", TYPE["uint"]] if _murmur_finalizer?(name)
         r = name == "hash_uint" && @overloads.key?(name) ? nil : ROUTED[name]
         # cpu_float(0xffffffffu): the hash-boundary rewrite turns

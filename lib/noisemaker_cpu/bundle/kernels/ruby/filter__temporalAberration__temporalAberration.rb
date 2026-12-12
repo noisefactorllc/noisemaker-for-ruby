@@ -27,37 +27,21 @@ run_pixel = lambda do |ctx, out|
     slots[(rt.i(0)).to_i].replace((cur).map { |c| rt.f32(c) })
     s = rt.construct(4, 0.0)
     s.replace((rt.texture(_u_h1, uv)).map { |c| rt.f32(c) })
-    if rt.bool(rt.binary('>=', rt.swizzle(s, 'a'), rt.f(0.5)))
-      slots[(rt.i(1)).to_i].replace((s).map { |c| rt.f32(c) })
-    end
+    slots[(rt.i(1)).to_i].replace(((rt.bool(rt.binary('<', rt.swizzle(s, 'a'), rt.f(0.5))) ? (cur) : (s))).map { |c| rt.f32(c) })
     s.replace((rt.texture(_u_h2, uv)).map { |c| rt.f32(c) })
-    if rt.bool(rt.binary('>=', rt.swizzle(s, 'a'), rt.f(0.5)))
-      slots[(rt.i(2)).to_i].replace((s).map { |c| rt.f32(c) })
-    end
+    slots[(rt.i(2)).to_i].replace(((rt.bool(rt.binary('<', rt.swizzle(s, 'a'), rt.f(0.5))) ? (cur) : (s))).map { |c| rt.f32(c) })
     s.replace((rt.texture(_u_h3, uv)).map { |c| rt.f32(c) })
-    if rt.bool(rt.binary('>=', rt.swizzle(s, 'a'), rt.f(0.5)))
-      slots[(rt.i(3)).to_i].replace((s).map { |c| rt.f32(c) })
-    end
+    slots[(rt.i(3)).to_i].replace(((rt.bool(rt.binary('<', rt.swizzle(s, 'a'), rt.f(0.5))) ? (cur) : (s))).map { |c| rt.f32(c) })
     s.replace((rt.texture(_u_h4, uv)).map { |c| rt.f32(c) })
-    if rt.bool(rt.binary('>=', rt.swizzle(s, 'a'), rt.f(0.5)))
-      slots[(rt.i(4)).to_i].replace((s).map { |c| rt.f32(c) })
-    end
+    slots[(rt.i(4)).to_i].replace(((rt.bool(rt.binary('<', rt.swizzle(s, 'a'), rt.f(0.5))) ? (cur) : (s))).map { |c| rt.f32(c) })
     s.replace((rt.texture(_u_h5, uv)).map { |c| rt.f32(c) })
-    if rt.bool(rt.binary('>=', rt.swizzle(s, 'a'), rt.f(0.5)))
-      slots[(rt.i(5)).to_i].replace((s).map { |c| rt.f32(c) })
-    end
+    slots[(rt.i(5)).to_i].replace(((rt.bool(rt.binary('<', rt.swizzle(s, 'a'), rt.f(0.5))) ? (cur) : (s))).map { |c| rt.f32(c) })
     s.replace((rt.texture(_u_h6, uv)).map { |c| rt.f32(c) })
-    if rt.bool(rt.binary('>=', rt.swizzle(s, 'a'), rt.f(0.5)))
-      slots[(rt.i(6)).to_i].replace((s).map { |c| rt.f32(c) })
-    end
+    slots[(rt.i(6)).to_i].replace(((rt.bool(rt.binary('<', rt.swizzle(s, 'a'), rt.f(0.5))) ? (cur) : (s))).map { |c| rt.f32(c) })
     s.replace((rt.texture(_u_h7, uv)).map { |c| rt.f32(c) })
-    if rt.bool(rt.binary('>=', rt.swizzle(s, 'a'), rt.f(0.5)))
-      slots[(rt.i(7)).to_i].replace((s).map { |c| rt.f32(c) })
-    end
+    slots[(rt.i(7)).to_i].replace(((rt.bool(rt.binary('<', rt.swizzle(s, 'a'), rt.f(0.5))) ? (cur) : (s))).map { |c| rt.f32(c) })
     s.replace((rt.texture(_u_h8, uv)).map { |c| rt.f32(c) })
-    if rt.bool(rt.binary('>=', rt.swizzle(s, 'a'), rt.f(0.5)))
-      slots[(rt.i(8)).to_i].replace((s).map { |c| rt.f32(c) })
-    end
+    slots[(rt.i(8)).to_i].replace(((rt.bool(rt.binary('<', rt.swizzle(s, 'a'), rt.f(0.5))) ? (cur) : (s))).map { |c| rt.f32(c) })
     dr = rt.component_wise('clamp', _u_redDelay, rt.f(0), rt.f(8))
     ir0 = rt.construct(1, rt.component_wise('floor', dr), 'int')
     ir1 = rt.component_wise('min', rt.binary('+', ir0, rt.i(1), 1, 'int'), rt.i(8))

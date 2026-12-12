@@ -26,7 +26,7 @@ run_pixel = lambda do |ctx, out|
     gridDepth = rt.binary('*', _u_gridScale, _u_aspectInv, 1, 'float')
     (begin g['outXYZ'][0] = rt.f32(rt.binary('*', rt.binary('-', rt.swizzle(uv, 'x'), rt.f(0.5), 1, 'float'), _u_gridScale, 1, 'float')); g['outXYZ'][1] = rt.f32(rt.binary('+', rt.binary('*', elevation, _u_heightScale, 1, 'float'), _u_heightOffset, 1, 'float')); g['outXYZ'][2] = rt.f32(rt.binary('*', rt.binary('-', rt.f(0.5), rt.swizzle(uv, 'y'), 1, 'float'), gridDepth, 1, 'float')); g['outXYZ'][3] = rt.f32(rt.f(1)); g['outXYZ'] end)
     (begin g['outVel'][0] = rt.f32(rt.f(0)); g['outVel'][1] = rt.f32(rt.f(0)); g['outVel'][2] = rt.f32(rt.f(0)); g['outVel'][3] = rt.f32(rt.swizzle(rt.texel_fetch(_u_velTex, coord, rt.i(0)), 'w')); g['outVel'] end)
-    g['outRGBA'].replace((rt.texture(_u_diffuseTex, uv)).map { |c| rt.f32(c) })
+    g['outRGBA'].replace((rt.construct(4, rt.binary('/', rt.component_wise('floor', rt.construct(4, (((((rt.texture(_u_diffuseTex, uv))[0]) * (rt.f(255)))) + (rt.f(0.5))), (((((rt.texture(_u_diffuseTex, uv))[1]) * (rt.f(255)))) + (rt.f(0.5))), (((((rt.texture(_u_diffuseTex, uv))[2]) * (rt.f(255)))) + (rt.f(0.5))), (((((rt.texture(_u_diffuseTex, uv))[3]) * (rt.f(255)))) + (rt.f(0.5))))), rt.f(255), 4, 'float'))).map { |c| rt.f32(c) })
   end
   main__void.call
   c0 = g['outXYZ']

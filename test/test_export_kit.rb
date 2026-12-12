@@ -20,7 +20,7 @@ class TestExportKit < Minitest::Test
     assert File.exist?(metadata_path), "#{metadata_rel} must exist"
 
     metadata = JSON.parse(File.binread(metadata_path))
-    assert_equal 210, metadata.fetch("effects").length, "expected 210 bundled effects"
+    assert_equal 203, metadata.fetch("effects").length, "expected 203 bundled effects"
   end
 
   # The exported kit's run.rb reports invalid input like the installed CLI: the

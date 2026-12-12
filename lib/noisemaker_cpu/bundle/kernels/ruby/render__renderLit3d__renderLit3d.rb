@@ -3,7 +3,7 @@ run_pixel = lambda do |ctx, out|
   rt = ctx.rt
   u = ctx.uniforms
   g = {}
-  atlasTexel__ivec3_int = sampleVolume__vec3 = getField__vec3 = calcNormal__vec3 = calcBoundaryNormal__vec3 = intersectBox__vec3_vec3 = intersectSphere__vec3_vec3 = getRayBounds__vec3_vec3 = raymarch__vec3_vec3 = applyLighting__vec3_vec3_vec3_vec3 = shade__vec3_vec3_vec3_vec3 = main__void = nil
+  atlasTexel__ivec3_int = sampleVolume__vec3 = getField__vec3 = calcNormal__vec3 = calcBoundaryNormal__vec3 = intersectBox__vec3_vec3 = intersectSphere__vec3_vec3 = getRayBounds__vec3_vec3 = raymarch__vec3_vec3 = applyLighting__vec3_vec3_vec3_vec3 = shade__vec3_vec3_vec3_vec3 = pin__float = pin3__vec3 = sinCosDegrees__float = forwardRotation__vec3 = inverseRotation__vec3 = viewToWorld__vec3 = main__void = nil
   _retc = nil
   _u_resolution = u.key?('resolution') ? u['resolution'] : rt.construct(2, 0.0)
   _u_tileOffset = u.key?('tileOffset') ? u['tileOffset'] : rt.construct(2, 0.0)
@@ -14,7 +14,12 @@ run_pixel = lambda do |ctx, out|
   _u_volumeSize = u.key?('volumeSize') ? u['volumeSize'] : 0
   _u_shape = u.key?('shape') ? u['shape'] : 0
   _u_orbitSpeed = u.key?('orbitSpeed') ? u['orbitSpeed'] : 0
-  _u_cameraPosition = u.key?('cameraPosition') ? u['cameraPosition'] : rt.construct(3, 0.0)
+  _u_rotation = u.key?('rotation') ? u['rotation'] : rt.construct(3, 0.0)
+  _u_translation = u.key?('translation') ? u['translation'] : rt.construct(3, 0.0)
+  _u_zoom = u.key?('zoom') ? u['zoom'] : rt.f(0.0)
+  _u_viewMatrix = u.key?('viewMatrix') ? u['viewMatrix'] : rt.construct(16, 0.0)
+  _u_viewPosition = u.key?('viewPosition') ? u['viewPosition'] : rt.construct(3, 0.0)
+  _u_viewTanHalfFov = u.key?('viewTanHalfFov') ? u['viewTanHalfFov'] : rt.f(0.0)
   _u_bgColor = u.key?('bgColor') ? u['bgColor'] : rt.construct(3, 0.0)
   _u_bgAlpha = u.key?('bgAlpha') ? u['bgAlpha'] : rt.f(0.0)
   _u_volumeCache = ctx.texture_binding('volumeCache')
@@ -279,29 +284,84 @@ run_pixel = lambda do |ctx, out|
     end
     return applyLighting__vec3_vec3_vec3_vec3.call(baseColor, n, rd, worldLightDir)
   end
+  pin__float = lambda do |x|
+    bound = nil
+    bound = rt.binary('*', rt.f(1.0000000150474662e+30), rt.swizzle(_u_resolution, 'x'), 1, 'float')
+    return rt.component_wise('min', rt.component_wise('max', x, rt.unary('-', bound)), bound)
+  end
+  pin3__vec3 = lambda do |v|
+    v = rt.copy(v, 'float')
+    bound = nil
+    bound = rt.construct(3, rt.binary('*', rt.f(1.0000000150474662e+30), rt.swizzle(_u_resolution, 'x'), 1, 'float'))
+    return rt.component_wise('min', rt.component_wise('max', v, rt.unary('-', bound)), bound)
+  end
+  sinCosDegrees__float = lambda do |degrees|
+    c = nil; p = nil; q = nil; quarter = nil; s = nil; x = nil; z = nil
+    q = rt.component_wise('floor', rt.binary('+', pin__float.call(rt.binary('*', degrees, rt.f(0.011111111380159855), 1, 'float')), rt.f(0.5), 1, 'float'))
+    x = pin__float.call(rt.binary('*', pin__float.call(rt.binary('-', degrees, pin__float.call(rt.binary('*', q, rt.f(90), 1, 'float')), 1, 'float')), rt.f(0.01745329238474369), 1, 'float'))
+    z = pin__float.call(rt.binary('*', x, x, 1, 'float'))
+    p = pin__float.call(rt.binary('+', pin__float.call(rt.binary('*', rt.unary('-', rt.f(0.00019515295571181923)), z, 1, 'float')), rt.f(0.0083321612328290939), 1, 'float'))
+    p = pin__float.call(rt.binary('-', pin__float.call(rt.binary('*', p, z, 1, 'float')), rt.f(0.16666655242443085), 1, 'float'))
+    s = pin__float.call(rt.binary('+', pin__float.call(rt.binary('*', p, pin__float.call(rt.binary('*', z, x, 1, 'float')), 1, 'float')), x, 1, 'float'))
+    p = pin__float.call(rt.binary('-', pin__float.call(rt.binary('*', rt.f(2.4433156795566902e-05), z, 1, 'float')), rt.f(0.0013887316454201937), 1, 'float'))
+    p = pin__float.call(rt.binary('+', pin__float.call(rt.binary('*', p, z, 1, 'float')), rt.f(0.041666645556688309), 1, 'float'))
+    c = pin__float.call(rt.binary('+', pin__float.call(rt.binary('-', pin__float.call(rt.binary('*', p, pin__float.call(rt.binary('*', z, z, 1, 'float')), 1, 'float')), pin__float.call(rt.binary('*', rt.f(0.5), z, 1, 'float')), 1, 'float')), rt.f(1), 1, 'float'))
+    quarter = rt.binary('-', rt.construct(1, q, 'int'), rt.binary('*', rt.i(4), rt.construct(1, rt.component_wise('floor', rt.binary('*', q, rt.f(0.25), 1, 'float')), 'int'), 1, 'int'), 1, 'int')
+    if rt.bool(rt.binary('==', quarter, rt.i(1)))
+      return rt.construct(2, c, rt.unary('-', s))
+    end
+    if rt.bool(rt.binary('==', quarter, rt.i(2)))
+      return rt.construct(2, rt.unary('-', s), rt.unary('-', c))
+    end
+    if rt.bool(rt.binary('==', quarter, rt.i(3)))
+      return rt.construct(2, rt.unary('-', c), s)
+    end
+    return rt.construct(2, s, c)
+  end
+  forwardRotation__vec3 = lambda do |p|
+    p = rt.copy(p, 'float')
+    ax = nil; ay = nil; az = nil; c = nil; s = nil
+    ax = sinCosDegrees__float.call(rt.swizzle(_u_rotation, 'x'))
+    ay = sinCosDegrees__float.call(rt.swizzle(_u_rotation, 'y'))
+    az = sinCosDegrees__float.call(rt.swizzle(_u_rotation, 'z'))
+    s = rt.construct(3, rt.swizzle(ax, 'x'), rt.swizzle(ay, 'x'), rt.swizzle(az, 'x'))
+    c = rt.construct(3, rt.swizzle(ax, 'y'), rt.swizzle(ay, 'y'), rt.swizzle(az, 'y'))
+    p.replace((pin3__vec3.call(rt.construct(3, (rt.swizzle(p, 'x')), (((pin__float.call(rt.binary('*', rt.swizzle(p, 'y'), rt.swizzle(c, 'x'), 1, 'float'))) - (pin__float.call(rt.binary('*', rt.swizzle(p, 'z'), rt.swizzle(s, 'x'), 1, 'float'))))), (((pin__float.call(rt.binary('*', rt.swizzle(p, 'y'), rt.swizzle(s, 'x'), 1, 'float'))) + (pin__float.call(rt.binary('*', rt.swizzle(p, 'z'), rt.swizzle(c, 'x'), 1, 'float')))))))).map { |c| rt.f32(c) })
+    p.replace((pin3__vec3.call(rt.construct(3, (((pin__float.call(rt.binary('*', rt.swizzle(p, 'x'), rt.swizzle(c, 'y'), 1, 'float'))) + (pin__float.call(rt.binary('*', rt.swizzle(p, 'z'), rt.swizzle(s, 'y'), 1, 'float'))))), (rt.swizzle(p, 'y')), (((pin__float.call(rt.binary('*', rt.swizzle(p, 'z'), rt.swizzle(c, 'y'), 1, 'float'))) - (pin__float.call(rt.binary('*', rt.swizzle(p, 'x'), rt.swizzle(s, 'y'), 1, 'float')))))))).map { |c| rt.f32(c) })
+    return pin3__vec3.call(rt.construct(3, (((pin__float.call(rt.binary('*', rt.swizzle(p, 'x'), rt.swizzle(c, 'z'), 1, 'float'))) - (pin__float.call(rt.binary('*', rt.swizzle(p, 'y'), rt.swizzle(s, 'z'), 1, 'float'))))), (((pin__float.call(rt.binary('*', rt.swizzle(p, 'x'), rt.swizzle(s, 'z'), 1, 'float'))) + (pin__float.call(rt.binary('*', rt.swizzle(p, 'y'), rt.swizzle(c, 'z'), 1, 'float'))))), (rt.swizzle(p, 'z'))))
+  end
+  inverseRotation__vec3 = lambda do |p|
+    p = rt.copy(p, 'float')
+    ax = nil; ay = nil; az = nil; c = nil; s = nil
+    ax = sinCosDegrees__float.call(rt.swizzle(_u_rotation, 'x'))
+    ay = sinCosDegrees__float.call(rt.swizzle(_u_rotation, 'y'))
+    az = sinCosDegrees__float.call(rt.swizzle(_u_rotation, 'z'))
+    s = rt.construct(3, rt.swizzle(ax, 'x'), rt.swizzle(ay, 'x'), rt.swizzle(az, 'x'))
+    c = rt.construct(3, rt.swizzle(ax, 'y'), rt.swizzle(ay, 'y'), rt.swizzle(az, 'y'))
+    p.replace((pin3__vec3.call(rt.construct(3, (((pin__float.call(rt.binary('*', rt.swizzle(p, 'x'), rt.swizzle(c, 'z'), 1, 'float'))) + (pin__float.call(rt.binary('*', rt.swizzle(p, 'y'), rt.swizzle(s, 'z'), 1, 'float'))))), (((pin__float.call(rt.binary('*', rt.swizzle(p, 'y'), rt.swizzle(c, 'z'), 1, 'float'))) - (pin__float.call(rt.binary('*', rt.swizzle(p, 'x'), rt.swizzle(s, 'z'), 1, 'float'))))), (rt.swizzle(p, 'z'))))).map { |c| rt.f32(c) })
+    p.replace((pin3__vec3.call(rt.construct(3, (((pin__float.call(rt.binary('*', rt.swizzle(p, 'x'), rt.swizzle(c, 'y'), 1, 'float'))) - (pin__float.call(rt.binary('*', rt.swizzle(p, 'z'), rt.swizzle(s, 'y'), 1, 'float'))))), (rt.swizzle(p, 'y')), (((pin__float.call(rt.binary('*', rt.swizzle(p, 'x'), rt.swizzle(s, 'y'), 1, 'float'))) + (pin__float.call(rt.binary('*', rt.swizzle(p, 'z'), rt.swizzle(c, 'y'), 1, 'float')))))))).map { |c| rt.f32(c) })
+    return pin3__vec3.call(rt.construct(3, (rt.swizzle(p, 'x')), (((pin__float.call(rt.binary('*', rt.swizzle(p, 'y'), rt.swizzle(c, 'x'), 1, 'float'))) + (pin__float.call(rt.binary('*', rt.swizzle(p, 'z'), rt.swizzle(s, 'x'), 1, 'float'))))), (((pin__float.call(rt.binary('*', rt.swizzle(p, 'z'), rt.swizzle(c, 'x'), 1, 'float'))) - (pin__float.call(rt.binary('*', rt.swizzle(p, 'y'), rt.swizzle(s, 'x'), 1, 'float')))))))
+  end
+  viewToWorld__vec3 = lambda do |v|
+    v = rt.copy(v, 'float')
+    return pin3__vec3.call(rt.construct(3, (((pin__float.call(rt.binary('+', pin__float.call(rt.binary('*', rt.mat_col(_u_viewMatrix, rt.i(0), 4)[(rt.i(0)).to_i], rt.swizzle(v, 'x'), 1, 'float')), pin__float.call(rt.binary('*', rt.mat_col(_u_viewMatrix, rt.i(0), 4)[(rt.i(1)).to_i], rt.swizzle(v, 'y'), 1, 'float')), 1, 'float'))) + (pin__float.call(rt.binary('*', rt.mat_col(_u_viewMatrix, rt.i(0), 4)[(rt.i(2)).to_i], rt.swizzle(v, 'z'), 1, 'float'))))), (((pin__float.call(rt.binary('+', pin__float.call(rt.binary('*', rt.mat_col(_u_viewMatrix, rt.i(1), 4)[(rt.i(0)).to_i], rt.swizzle(v, 'x'), 1, 'float')), pin__float.call(rt.binary('*', rt.mat_col(_u_viewMatrix, rt.i(1), 4)[(rt.i(1)).to_i], rt.swizzle(v, 'y'), 1, 'float')), 1, 'float'))) + (pin__float.call(rt.binary('*', rt.mat_col(_u_viewMatrix, rt.i(1), 4)[(rt.i(2)).to_i], rt.swizzle(v, 'z'), 1, 'float'))))), (((pin__float.call(rt.binary('+', pin__float.call(rt.binary('*', rt.mat_col(_u_viewMatrix, rt.i(2), 4)[(rt.i(0)).to_i], rt.swizzle(v, 'x'), 1, 'float')), pin__float.call(rt.binary('*', rt.mat_col(_u_viewMatrix, rt.i(2), 4)[(rt.i(1)).to_i], rt.swizzle(v, 'y'), 1, 'float')), 1, 'float'))) + (pin__float.call(rt.binary('*', rt.mat_col(_u_viewMatrix, rt.i(2), 4)[(rt.i(2)).to_i], rt.swizzle(v, 'z'), 1, 'float')))))))
+  end
   main__void = lambda do
-    alpha = nil; angle = nil; c = nil; color = nil; cpu_vector_assignment_1 = nil; depth = nil; forward = nil; fullRes = nil; globalCoord = nil; hit = nil; normal = nil; rd = nil; rdVol = nil; right = nil; ro = nil; roVol = nil; s = nil; up = nil; uv = nil; worldLightDir = nil; worldUp = nil
+    alpha = nil; angle = nil; c = nil; color = nil; depth = nil; framed = nil; fullRes = nil; globalCoord = nil; hit = nil; modelNormal = nil; normal = nil; rd = nil; rdVol = nil; ro = nil; roVol = nil; s = nil; scale = nil; uv = nil; viewRay = nil; worldLightDir = nil; worldOrigin = nil; worldRay = nil
     fullRes = rt.construct(2, (rt.bool(rt.binary('>', rt.swizzle(_u_fullResolution, 'x'), rt.f(0))) ? (_u_fullResolution) : (_u_resolution)))
     if rt.bool(rt.binary('<', rt.swizzle(fullRes, 'x'), rt.f(1)))
       (begin fullRes[0] = rt.f32(rt.f(1024)); fullRes[1] = rt.f32(rt.f(1024)); fullRes end)
     end
     globalCoord = rt.construct(2, rt.binary_raw('+', rt.swizzle(ctx.frag_coord, 'xy'), _u_tileOffset, 2, 'float'))
     uv = rt.construct(2, rt.fdiv(rt.binary_raw('-', globalCoord, rt.binary_raw('*', rt.f(0.5), fullRes, 2, 'float'), 2, 'float'), rt.swizzle(fullRes, 'y')))
-    ro = rt.construct(3, rt.binary_raw('*', _u_cameraPosition, rt.f(3.5), 3, 'float'))
-    forward = rt.construct(3, 0.0)
-    if rt.bool(rt.binary('<', rt.length(ro), rt.f(0.0010000000474974513)))
-      (begin forward[0] = rt.f32(rt.f(0)); forward[1] = rt.f32(rt.f(0)); forward[2] = rt.f32(rt.unary('-', rt.f(1))); forward end)
-    else
-      forward.replace((rt.normalize(rt.unary('-', ro))).map { |c| rt.f32(c) })
-    end
-    worldUp = rt.construct(3, rt.f(0), rt.f(1), rt.f(0))
-    if rt.bool(rt.binary('>', rt.component_wise('abs', rt.dot(forward, worldUp)), rt.f(0.99900001287460327)))
-      (begin worldUp[0] = rt.f32(rt.f(0)); worldUp[1] = rt.f32(rt.f(0)); worldUp[2] = rt.f32(rt.component_wise('sign', rt.swizzle(forward, 'y'))); worldUp end)
-    end
-    right = rt.normalize(rt.cross(forward, worldUp))
-    up = rt.cross(right, forward)
-    rd = rt.normalize(rt.binary_raw('+', rt.binary_raw('+', forward, rt.binary_raw('*', rt.swizzle(uv, 'x'), right, 3, 'float'), 3, 'float'), rt.binary_raw('*', rt.swizzle(uv, 'y'), up, 3, 'float'), 3, 'float'))
-    worldLightDir = rt.normalize(_u_lightDirection)
+    scale = rt.component_wise('max', _u_zoom, rt.f(9.9999997473787516e-05))
+    framed = rt.construct(2, rt.fdiv(uv, scale))
+    viewRay = rt.construct(3, rt.binary_raw('*', framed, rt.binary('*', rt.f(2), _u_viewTanHalfFov, 1, 'float'), 2, 'float'), rt.unary('-', rt.f(1)))
+    worldRay = rt.normalize(viewToWorld__vec3.call(viewRay))
+    worldOrigin = rt.copy(_u_viewPosition, 'float')
+    ro = inverseRotation__vec3.call(rt.construct(3, ((worldOrigin[0]) - (_u_translation[0])), ((worldOrigin[1]) - (_u_translation[1])), ((worldOrigin[2]) - (_u_translation[2]))))
+    rd = inverseRotation__vec3.call(worldRay)
+    worldLightDir = rt.construct(3, (rt.bool(rt.binary('>', rt.dot(_u_lightDirection, _u_lightDirection), rt.f(9.9999999747524271e-07))) ? (rt.normalize(_u_lightDirection)) : (rt.construct(3, rt.f(0), rt.f(1), rt.f(0)))))
     angle = rt.binary('*', rt.binary('*', rt.unary('-', _u_time), g['TAU'], 1, 'float'), rt.construct(1, _u_orbitSpeed), 1, 'float')
     c = rt.component_wise('cos', angle)
     s = rt.component_wise('sin', angle)
@@ -312,16 +372,16 @@ run_pixel = lambda do |ctx, out|
     depth = rt.f(1)
     alpha = rt.f(1)
     hit = raymarch__vec3_vec3.call(roVol, rdVol)
-    cpu_vector_assignment_1 = rt.construct(3, 0.0)
+    modelNormal = rt.construct(3, 0.0)
     if rt.bool(hit[2])
       if rt.bool(hit[3])
         normal.replace((calcBoundaryNormal__vec3.call(hit[1])).map { |c| rt.f32(c) })
       else
         normal.replace((calcNormal__vec3.call(hit[1])).map { |c| rt.f32(c) })
       end
-      cpu_vector_assignment_1 = rt.construct(3, rt.binary('-', rt.binary('*', rt.swizzle(normal, 'x'), c, 1, 'float'), rt.binary('*', rt.swizzle(normal, 'z'), s, 1, 'float'), 1, 'float'), rt.swizzle(normal, 'y'), rt.binary('+', rt.binary('*', rt.swizzle(normal, 'x'), s, 1, 'float'), rt.binary('*', rt.swizzle(normal, 'z'), c, 1, 'float'), 1, 'float'))
-      normal.replace((cpu_vector_assignment_1).map { |c| rt.f32(c) })
-      color.replace((shade__vec3_vec3_vec3_vec3.call(hit[1], normal, rd, worldLightDir)).map { |c| rt.f32(c) })
+      modelNormal = rt.construct(3, rt.binary('-', rt.binary('*', rt.swizzle(normal, 'x'), c, 1, 'float'), rt.binary('*', rt.swizzle(normal, 'z'), s, 1, 'float'), 1, 'float'), rt.swizzle(normal, 'y'), rt.binary('+', rt.binary('*', rt.swizzle(normal, 'x'), s, 1, 'float'), rt.binary('*', rt.swizzle(normal, 'z'), c, 1, 'float'), 1, 'float'))
+      normal.replace((forwardRotation__vec3.call(modelNormal)).map { |c| rt.f32(c) })
+      color.replace((shade__vec3_vec3_vec3_vec3.call(hit[1], normal, worldRay, worldLightDir)).map { |c| rt.f32(c) })
       depth = rt.binary('/', hit[0], g['MAX_DIST'], 1, 'float')
     else
       color.replace((_u_bgColor).map { |c| rt.f32(c) })

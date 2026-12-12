@@ -154,7 +154,7 @@ class TestKernelSmoke < Minitest::Test
     synth/solid synth/curl synth/noise
     filter/invert filter/vignette filter/crt filter/snow filter/palette
     filter/wormhole filter/stamp
-    classicNoisedeck/noise classicNoisedeck/fractal
+    classicNoisedeck/fractal
     mixer/blendMode
   ].freeze
 
@@ -170,7 +170,7 @@ class TestKernelSmoke < Minitest::Test
       synth3d/cellularAutomata3d synth3d/reactionDiffusion3d
     ].sort
     effects = NoisemakerCpu::Renderer.meta.fetch("effects")
-    assert_equal 210, effects.length
+    assert_equal 203, effects.length
     assert_equal iterated, effects.select { |_id, effect| effect["iterated"] }.keys.sort
     iterated.each do |effect_id|
       assert_equal 60, effects.fetch(effect_id).dig("params", "iterationCount", "default"), effect_id

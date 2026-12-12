@@ -3,7 +3,7 @@ run_pixel = lambda do |ctx, out|
   rt = ctx.rt
   u = ctx.uniforms
   g = {}
-  selectedDiffuse__vec2 = growth__float_float_float = growthDerivative__float_float_float = main__void = nil
+  selectedDiffuse__vec2 = baseColor__ivec2_vec4_float = keptBaseColor__vec4 = growth__float_float_float = growthDerivative__float_float_float = main__void = nil
   _retc = nil
   _u_xyzTex = ctx.texture_binding('xyzTex')
   _u_velTex = ctx.texture_binding('velTex')
@@ -16,9 +16,11 @@ run_pixel = lambda do |ctx, out|
   _u_dt = u.key?('dt') ? u['dt'] : rt.f(0.0)
   _u_diffuseTex = ctx.texture_binding('diffuseTex')
   _u_diffuseActive = u.key?('diffuseActive') ? u['diffuseActive'] : rt.f(0.0)
+  _u_baseColorTex = ctx.texture_binding('baseColorTex')
   g['outXYZ'] = rt.construct(4, 0.0)
   g['outVel'] = rt.construct(4, 0.0)
   g['outRGBA'] = rt.construct(4, 0.0)
+  g['outBaseColor'] = rt.construct(4, 0.0)
   g['EPSILON'] = rt.f(9.9999997473787516e-05)
   selectedDiffuse__vec2 = lambda do |uv|
     uv = rt.copy(uv, 'float')
@@ -26,6 +28,20 @@ run_pixel = lambda do |ctx, out|
     size = rt.texture_size(_u_diffuseTex)
     pixel = rt.component_wise('clamp', rt.construct(2, rt.construct(2, rt.construct(2, rt.binary('*', rt.component_wise('clamp', uv, rt.construct(2, rt.f(0)), rt.construct(2, rt.f(0.99999898672103882))), rt.construct(2, size), 2, 'float'))), 'int'), rt.construct(2, rt.i(0), 'int'), rt.binary('-', size, rt.i(1), 2, 'int'))
     return rt.texel_fetch(_u_diffuseTex, pixel, rt.i(0))
+  end
+  baseColor__ivec2_vec4_float = lambda do |coord, rgba, alive|
+    coord = rt.copy(coord, 'int')
+    rgba = rt.copy(rgba, 'float')
+    kept = nil
+    if rt.bool(rt.binary('>', alive, rt.f(1.5)))
+      return rgba
+    end
+    kept = rt.texel_fetch(_u_baseColorTex, coord, rt.i(0))
+    return rt.construct(4, (rt.bool(rt.binary('==', rt.swizzle(kept, 'a'), rt.f(0))) ? (rgba) : (kept)))
+  end
+  keptBaseColor__vec4 = lambda do |base|
+    base = rt.copy(base, 'float')
+    return rt.construct(4, (rt.bool(rt.binary('>', _u_diffuseActive, rt.f(0.5))) ? (rt.construct(4, rt.swizzle(base, 'rgb'), rt.component_wise('max', rt.swizzle(base, 'a'), rt.f(0.0039215688593685627)))) : (rt.construct(4, rt.f(0)))))
   end
   growth__float_float_float = lambda do |_u, mu, sigma|
     x = nil
@@ -38,17 +54,19 @@ run_pixel = lambda do |ctx, out|
     return rt.binary('/', rt.binary('*', _G, rt.binary('*', rt.unary('-', rt.f(2)), rt.binary('-', _u, mu, 1, 'float'), 1, 'float'), 1, 'float'), rt.binary('*', sigma, sigma, 1, 'float'), 1, 'float')
   end
   main__void = lambda do
-    _U = nil; _Ux_minus = nil; _Ux_plus = nil; _Uy_minus = nil; _Uy_plus = nil; __sc1 = nil; age = nil; alive = nil; coord = nil; dGdU = nil; fieldSize = nil; force = nil; forceMag = nil; gradG = nil; gradR = nil; gradU = nil; newPos = nil; rgba = nil; stateSize = nil; texelSize = nil; uv = nil; vel = nil; velocity = nil; worldScale = nil; xyz = nil
+    _U = nil; _Ux_minus = nil; _Ux_plus = nil; _Uy_minus = nil; _Uy_plus = nil; __sc1 = nil; age = nil; alive = nil; base = nil; coord = nil; dGdU = nil; fieldSize = nil; force = nil; forceMag = nil; gradG = nil; gradR = nil; gradU = nil; newPos = nil; rgba = nil; stateSize = nil; texelSize = nil; uv = nil; vel = nil; velocity = nil; worldScale = nil; xyz = nil
     stateSize = rt.texture_size(_u_xyzTex)
     coord = rt.construct(2, rt.construct(2, rt.swizzle(ctx.frag_coord, 'xy')), 'int')
     xyz = rt.texel_fetch(_u_xyzTex, coord, rt.i(0))
     vel = rt.texel_fetch(_u_velTex, coord, rt.i(0))
     rgba = rt.texel_fetch(_u_rgbaTex, coord, rt.i(0))
+    base = baseColor__ivec2_vec4_float.call(coord, rgba, rt.swizzle(xyz, 'w'))
     alive = rt.swizzle(xyz, 'w')
     if rt.bool(rt.binary('<', alive, rt.f(0.5)))
       g['outXYZ'].replace((xyz).map { |c| rt.f32(c) })
       g['outVel'].replace((vel).map { |c| rt.f32(c) })
       g['outRGBA'].replace((rgba).map { |c| rt.f32(c) })
+      g['outBaseColor'].replace((keptBaseColor__vec4.call(base)).map { |c| rt.f32(c) })
       return
     end
     uv = rt.swizzle(xyz, 'xy')
@@ -74,9 +92,10 @@ run_pixel = lambda do |ctx, out|
     newPos.replace((rt.component_wise('fract', rt.construct(2, ((newPos[0]) + (rt.f(1))), ((newPos[1]) + (rt.f(1)))))).map { |c| rt.f32(c) })
     velocity = rt.construct(2, rt.binary_raw('*', rt.binary_raw('*', force, _u_dt, 2, 'float'), rt.f(0.0099999997764825821), 2, 'float'))
     age = rt.binary('+', rt.swizzle(vel, 'z'), rt.f(0.016000000759959221), 1, 'float')
-    g['outXYZ'].replace((rt.construct(4, newPos, rt.swizzle(xyz, 'z'), rt.f(1))).map { |c| rt.f32(c) })
+    g['outXYZ'].replace((rt.construct(4, newPos, rt.swizzle(xyz, 'z'), alive)).map { |c| rt.f32(c) })
     g['outVel'].replace((rt.construct(4, velocity, age, rt.swizzle(vel, 'w'))).map { |c| rt.f32(c) })
-    g['outRGBA'].replace(((rt.bool(rt.binary('>', _u_diffuseActive, rt.f(0.5))) ? (selectedDiffuse__vec2.call(rt.swizzle(g['outXYZ'], 'xy'))) : (rgba))).map { |c| rt.f32(c) })
+    g['outRGBA'].replace(((rt.bool(rt.binary('>', _u_diffuseActive, rt.f(0.5))) ? (selectedDiffuse__vec2.call(rt.swizzle(g['outXYZ'], 'xy'))) : (base))).map { |c| rt.f32(c) })
+    g['outBaseColor'].replace((keptBaseColor__vec4.call(base)).map { |c| rt.f32(c) })
   end
   main__void.call
   c0 = g['outXYZ']
@@ -85,5 +104,7 @@ run_pixel = lambda do |ctx, out|
   out[4] = rt.f32(c1[0]); out[5] = rt.f32(c1[1]); out[6] = rt.f32(c1[2]); out[7] = rt.f32(c1[3])
   c2 = g['outRGBA']
   out[8] = rt.f32(c2[0]); out[9] = rt.f32(c2[1]); out[10] = rt.f32(c2[2]); out[11] = rt.f32(c2[3])
+  c3 = g['outBaseColor']
+  out[12] = rt.f32(c3[0]); out[13] = rt.f32(c3[1]); out[14] = rt.f32(c3[2]); out[15] = rt.f32(c3[3])
 end
-{ kernel: run_pixel, uses_derivatives: false, output_names: ["outXYZ", "outVel", "outRGBA"] }
+{ kernel: run_pixel, uses_derivatives: false, output_names: ["outXYZ", "outVel", "outRGBA", "outBaseColor"] }

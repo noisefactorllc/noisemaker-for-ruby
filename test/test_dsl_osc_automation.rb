@@ -167,24 +167,24 @@ class TestDslOscAutomation < Minitest::Test
     # The conditional int selector receives the upstream resolveUniformValue
     # rounding contract: the resolved automation value is scaled into its
     # declared range when it declares one, otherwise unscaled, then rounded.
-    # classicNoisedeck/cellNoise's `shape` selector declares no range, so the
+    # classicNoisedeck/fractal's `type` selector declares no range, so the
     # resolved value is the rounded 0..1 output directly.
-    shape_spec = BUNDLE_EFFECTS.fetch("classicNoisedeck/cellNoise")["params"].fetch("shape")
+    shape_spec = BUNDLE_EFFECTS.fetch("classicNoisedeck/fractal")["params"].fetch("type")
     assert_equal({ "type" => "int" }, NoisemakerCpu::Renderer._automation_param_spec(shape_spec))
     result = render(
-      "search classicNoisedeck\ncellNoise(shape: osc(sine)).write(o0)\nrender(o0)", time: time
+      "search classicNoisedeck\nfractal(type: osc(sine)).write(o0)\nrender(o0)", time: time
     )
     raw = automation.evaluate_automation(
       { "type" => "Oscillator", "oscType" => 0, "min" => 0, "max" => 1, "speed" => 1, "offset" => 0, "seed" => 1 }, time
     )
     numeric = render(
-      "search classicNoisedeck\ncellNoise(shape: #{automation.js_round(raw)}).write(o0)\nrender(o0)", time: time
+      "search classicNoisedeck\nfractal(type: #{automation.js_round(raw)}).write(o0)\nrender(o0)", time: time
     )
     assert_equal numeric.to_rgba8, result.to_rgba8
-    # And the rounded selection is observable: shape 0 and shape 1 differ.
+    # And the rounded selection is observable: type 0 and type 1 differ.
     refute_equal(
-      render("search classicNoisedeck\ncellNoise(shape: 0).write(o0)\nrender(o0)", time: time).to_rgba8,
-      render("search classicNoisedeck\ncellNoise(shape: 1).write(o0)\nrender(o0)", time: time).to_rgba8
+      render("search classicNoisedeck\nfractal(type: 0).write(o0)\nrender(o0)", time: time).to_rgba8,
+      render("search classicNoisedeck\nfractal(type: 1).write(o0)\nrender(o0)", time: time).to_rgba8
     )
   end
 

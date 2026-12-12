@@ -118,13 +118,85 @@ module NoisemakerCpu
       _vec3(_f32(v[0] * inv_len), _f32(v[1] * inv_len), _f32(v[2] * inv_len))
     end
 
+    # Window-to-clip projection helper shared with points-deposit.js
+    # (imageToClip): the perspective projection applied to a view-space ray
+    # built from ndc x/y at z = 0.
+    def self._image_to_clip(ndc_x, ndc_y, view)
+      m = view["projectionMatrix"]
+      vx = _f32(_f32(ndc_x * view["aspect"]) * view["viewTanHalfFov"])
+      vy = _f32(ndc_y * view["viewTanHalfFov"])
+      x = _f32(_f32(_f32(m[0] * vx) + _f32(m[4] * vy)) - _f32(m[8]) + _f32(m[12]))
+      y = _f32(_f32(_f32(m[1] * vx) + _f32(m[5] * vy)) - _f32(m[9]) + _f32(m[13]))
+      w = _f32(_f32(_f32(m[3] * vx) + _f32(m[7] * vy)) - _f32(m[11]) + _f32(m[15]))
+      { x: x, y: y, w: w }
+    end
+
+    def self._len_sq(v)
+      _f32(_f32(_f32(v[0] * v[0]) + _f32(v[1] * v[1])) + _f32(v[2] * v[2]))
+    end
+
+    def self._sin_cos_degrees(deg)
+      rad = _f32(deg * _f32(Math::PI / 180.0))
+      [ _f32(Math.sin(rad)), _f32(Math.cos(rad)) ]
+    end
+
+    # Edition-2 vertex stage of render.vert (`current` mode): rotation,
+    # meshOffset and translation are vec3 params and the projection comes from
+    # the camera view globals.
+    def self.current_vertex_stage(uniforms, globals)
+      rotation = uniforms["rotation"]
+      mesh_scale = uniforms["meshScale"]
+      mesh_offset = uniforms["meshOffset"]
+      translation = uniforms["translation"]
+      aspect = uniforms["aspect"]
+      zoom = uniforms["zoom"]
+      view = globals.merge("aspect" => aspect)
+      height = [globals["viewOrthoHeight"].to_f, 0.0001].max
+      range = [ _f32(globals["viewFar"].to_f - globals["viewNear"].to_f), 0.0001 ].max
+      sx, cx = _sin_cos_degrees(rotation[0])
+      sy, cy = _sin_cos_degrees(rotation[1])
+      sz, cz = _sin_cos_degrees(rotation[2])
+      rotate = lambda do |vec|
+        y1 = _f32(_f32(vec[1] * cx) - _f32(vec[2] * sx))
+        z1 = _f32(_f32(vec[1] * sx) + _f32(vec[2] * cx))
+        x2 = _f32(_f32(vec[0] * cy) + _f32(z1 * sy))
+        z2 = _f32(_f32(z1 * cy) - _f32(vec[0] * sy))
+        _vec3(
+          _f32(_f32(x2 * cz) - _f32(y1 * sz)),
+          _f32(_f32(x2 * sz) + _f32(y1 * cz)),
+          z2
+        )
+      end
+      lambda do |position, normal|
+        scaled = (0...3).map { |i| _f32(_f32(position[i] * mesh_scale) + mesh_offset[i]) }
+        rotated_pos = rotate.call(scaled).map.with_index { |x, i| _f32(x + translation[i]) }
+        x, y, z = rotated_pos
+        m = globals["viewMatrix"]
+        row = lambda do |i|
+          _f32(_f32(_f32(_f32(m[i] * x) + _f32(m[i + 4] * y)) + _f32(m[i + 8] * z)) + m[i + 12])
+        end
+        ndc_x = _f32(_f32(2 * row.call(0) / _f32(height * aspect)) * zoom)
+        ndc_y = _f32(_f32(2 * row.call(1) / height) * zoom)
+        clip = _image_to_clip(ndc_x, ndc_y, view)
+        z_gl = _f32(_f32(-2 * row.call(2) - _f32(globals["viewFar"].to_f + globals["viewNear"].to_f)) / range)
+        {
+          clip_x: _f32(clip[:x] / clip[:w]),
+          clip_y: _f32(clip[:y] / clip[:w]),
+          ndc_z: _f32((z_gl + 1) * 0.5),
+          rotated_normal: rotate.call(normal),
+          rotated_pos: rotated_pos
+        }
+      end
+    end
+
     # Fragment stage of render.frag for one covered pixel. Returns the color
     # triple, or nil for a wireframe discard.
     def self.fragment_stage(v_normal, v_position, uniforms)
       normal = _vec3_normalize(v_normal)
-      light_dir = _vec3_normalize(_vec3(uniforms["lightDirection"][0], uniforms["lightDirection"][1], uniforms["lightDirection"][2]))
-      view_dir = _vec3(0, 0, 1)
+      light_dir = uniforms["lightDir"]
+      view_dir = uniforms["viewDir"]
       mesh_color = _vec3(uniforms["meshColor"][0], uniforms["meshColor"][1], uniforms["meshColor"][2])
+      current = uniforms["current"]
       ambient = _vec3(
         _f32(uniforms["ambientColor"][0] * mesh_color[0]),
         _f32(uniforms["ambientColor"][1] * mesh_color[1]),
@@ -136,16 +208,24 @@ module NoisemakerCpu
         _f32(_f32(uniforms["diffuseColor"][1] * diffuse_factor) * mesh_color[1] * uniforms["diffuseIntensity"]),
         _f32(_f32(uniforms["diffuseColor"][2] * diffuse_factor) * mesh_color[2] * uniforms["diffuseIntensity"])
       )
-      half_dir = _vec3_normalize(_vec3(_f32(light_dir[0] + view_dir[0]), _f32(light_dir[1] + view_dir[1]), _f32(light_dir[2] + view_dir[2])))
+      half_dir = uniforms["halfDir"]
       spec_angle = [_f32(half_dir[0] * normal[0] + half_dir[1] * normal[1] + half_dir[2] * normal[2]), 0].max
-      specular_factor = spec_angle.zero? && uniforms["shininess"].zero? ? 1 : spec_angle**uniforms["shininess"]
+      specular_factor = if current && spec_angle <= 0
+                          0
+                        else
+                          spec_angle**uniforms["shininess"]
+                        end
       specular = _vec3(
         _f32(_f32(uniforms["specularColor"][0] * _f32(specular_factor)) * uniforms["specularIntensity"]),
         _f32(_f32(uniforms["specularColor"][1] * _f32(specular_factor)) * uniforms["specularIntensity"]),
         _f32(_f32(uniforms["specularColor"][2] * _f32(specular_factor)) * uniforms["specularIntensity"])
       )
       rim_base = _f32(1 - [ _f32(normal[0] * view_dir[0] + normal[1] * view_dir[1] + normal[2] * view_dir[2]), 0].max)
-      rim = rim_base.zero? && uniforms["rimPower"].zero? ? 1 : rim_base**uniforms["rimPower"]
+      rim = if current && rim_base <= 0
+              0
+            else
+              rim_base**uniforms["rimPower"]
+            end
       rim_light = _vec3(_f32(rim * uniforms["rimIntensity"]), _f32(rim * uniforms["rimIntensity"]), _f32(rim * uniforms["rimIntensity"]))
       color = _vec3(
         _f32(_f32(ambient[0] + diffuse[0]) + _f32(specular[0] + rim_light[0])),
@@ -166,7 +246,11 @@ module NoisemakerCpu
       end
       # Gamma correction: pow(color, 1/2.2)
       gamma = _f32(1 / 2.2)
-      _vec3(_f32(color[0]**gamma), _f32(color[1]**gamma), _f32(color[2]**gamma))
+      _vec3(
+        _f32((current ? [color[0], 0].max : color[0])**gamma),
+        _f32((current ? [color[1], 0].max : color[1])**gamma),
+        _f32((current ? [color[2], 0].max : color[2])**gamma)
+      )
     end
 
     register("render/meshRender", "render", lambda do |destination, uniforms, external_inputs|
@@ -188,10 +272,44 @@ module NoisemakerCpu
       full_res = resolved_uniforms["fullResolution"]
       aspect = full_res ? _f32(full_res[0].to_f / full_res[1]) : _f32(width.to_f / height)
       resolved_uniforms = resolved_uniforms.merge("aspect" => aspect, "wireframe" => resolved_uniforms.key?("wireframe") ? resolved_uniforms["wireframe"] : 0)
+      # Edition 2 (params `offset`/`rotation`/`translation`) drives the camera
+      # view globals; the legacy scalar-transform stage stays for effect
+      # definitions that still declare offsetX/rotateX/posX.
+      current = resolved_uniforms.key?("meshOffset") && !resolved_uniforms["meshOffset"].nil?
+      globals = resolved_uniforms
+      if current
+        view_matrix = globals["viewMatrix"]
+        view_dir = _vec3_normalize(_vec3(view_matrix[2], view_matrix[6], view_matrix[10]))
+        light = _vec3(resolved_uniforms["lightDirection"][0], resolved_uniforms["lightDirection"][1], resolved_uniforms["lightDirection"][2])
+        light_dir = if _len_sq(light) <= 0.000001
+                      _vec3(0, 1, 0)
+                    else
+                      _vec3_normalize(light)
+                    end
+        half = _vec3(_f32(light_dir[0] + view_dir[0]), _f32(light_dir[1] + view_dir[1]), _f32(light_dir[2] + view_dir[2]))
+        half_dir = if _len_sq(half) <= 0.000001
+                     _vec3(0, 0, 0)
+                   else
+                     _vec3_normalize(half)
+                   end
+        resolved_uniforms = resolved_uniforms.merge(
+          "current" => true, "viewDir" => view_dir, "lightDir" => light_dir, "halfDir" => half_dir
+        )
+        vertex_stage_fn = current_vertex_stage(resolved_uniforms, globals)
+      else
+        light_dir = _vec3_normalize(_vec3(resolved_uniforms["lightDirection"][0], resolved_uniforms["lightDirection"][1], resolved_uniforms["lightDirection"][2]))
+        view_dir = _vec3(0, 0, 1)
+        half_dir = _vec3_normalize(_vec3(_f32(light_dir[0] + view_dir[0]), _f32(light_dir[1] + view_dir[1]), _f32(light_dir[2] + view_dir[2])))
+        resolved_uniforms = resolved_uniforms.merge(
+          "current" => false, "viewDir" => view_dir, "lightDir" => light_dir, "halfDir" => half_dir
+        )
+        vertex_stage_fn = nil
+      end
       # Per-pixel depth buffer cleared to 1.0 (gl.clear(DEPTH_BUFFER_BIT) each pass).
       depth = Array.new(width * height, 1.0)
       covered = 0
       vertex_count = tex_width * tex_height
+      vertex_count = [vertex_count, (positions.length / 4).to_i].min
       triangle_count = (vertex_count / 3).to_i
       (0...triangle_count).each do |tri|
         verts = []
@@ -204,7 +322,11 @@ module NoisemakerCpu
           pos_data = [positions[pi], positions[pi + 1], positions[pi + 2], positions[pi + 3]]
           normal_data = [normals[pi], normals[pi + 1], normals[pi + 2], normals[pi + 3]]
           all_invalid = false if pos_data[3] != 0
-          stage = vertex_stage(pos_data, normal_data, resolved_uniforms)
+          stage = if vertex_stage_fn
+                    vertex_stage_fn.call(pos_data, normal_data)
+                  else
+                    vertex_stage(pos_data, normal_data, resolved_uniforms)
+                  end
           # Window coordinates, GL bottom-up: px = (ndcX + 1) / 2 * width.
           px = _f32(_f32(_f32(stage[:clip_x] + 1) * 0.5) * width)
           py = _f32(_f32(_f32(stage[:clip_y] + 1) * 0.5) * height)
@@ -250,13 +372,19 @@ module NoisemakerCpu
           (min_x..max_x).each do |px_gl|
             cx = _f32(px_gl + 0.5)
             # Barycentric coordinates via edge functions (CCW, positive area).
-            b0 = _f32(_f32(_f32(v1[:px] - v0[:px]) * _f32(cy - v0[:py])) - _f32(_f32(v1[:py] - v0[:py]) * _f32(cx - v0[:px]))) / area
-            b1 = _f32(_f32(_f32(v2[:px] - v1[:px]) * _f32(cy - v1[:py])) - _f32(_f32(v2[:py] - v1[:py]) * _f32(cx - v1[:px]))) / area
-            b2 = 1 - _f32(b0 + b1)
+            edge01 = _f32(_f32(_f32(v1[:px] - v0[:px]) * _f32(cy - v0[:py])) - _f32(_f32(v1[:py] - v0[:py]) * _f32(cx - v0[:px]))) / area
+            edge12 = _f32(_f32(_f32(v2[:px] - v1[:px]) * _f32(cy - v1[:py])) - _f32(_f32(v2[:py] - v1[:py]) * _f32(cx - v1[:px]))) / area
+            edge20 = 1 - _f32(edge01 + edge12)
+            # An edge's weight belongs to the opposite vertex; edition 2
+            # interpolates in the opposite rotation to edition 1.
+            b0 = current ? edge12 : edge01
+            b1 = current ? edge20 : edge12
+            b2 = current ? edge01 : edge20
             next unless b0 >= 0 && b1 >= 0 && b2 >= 0
 
             z = _f32(_f32(_f32(b0 * v0[:z]) + _f32(b1 * v1[:z])) + _f32(b2 * v2[:z]))
             depth_index = row * width + px_gl
+            next if current && z < 0
             next unless z < depth[depth_index] # depthFunc LESS
 
             depth[depth_index] = z

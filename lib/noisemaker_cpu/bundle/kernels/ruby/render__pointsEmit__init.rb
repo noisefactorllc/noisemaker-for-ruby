@@ -12,10 +12,12 @@ run_pixel = lambda do |ctx, out|
   _u_layoutMode = u.key?('layoutMode') ? u['layoutMode'] : 0
   _u_attrition = u.key?('attrition') ? u['attrition'] : rt.f(0.0)
   _u_resetState = u.key?('resetState') ? u['resetState'] : 0
+  _u_diffuseActive = u.key?('diffuseActive') ? u['diffuseActive'] : rt.f(0.0)
   _u_xyzTex = ctx.texture_binding('xyzTex')
   _u_velTex = ctx.texture_binding('velTex')
   _u_rgbaTex = ctx.texture_binding('rgbaTex')
   _u_inputTex = ctx.texture_binding('inputTex')
+  _u_diffuseTex = ctx.texture_binding('diffuseTex')
   g['outXYZ'] = rt.construct(4, 0.0)
   g['outVel'] = rt.construct(4, 0.0)
   g['outRGBA'] = rt.construct(4, 0.0)
@@ -32,7 +34,7 @@ run_pixel = lambda do |ctx, out|
     return rt.construct(2, hash__uint.call(seed), hash__uint.call(rt.binary('+', seed, rt.i(1), 1, 'uint')))
   end
   main__void = lambda do
-    _t = nil; a = nil; agentSeed = nil; angle = nil; attritionRate = nil; center = nil; centerSeed = nil; check_seed = nil; clusterId = nil; clusterSeed = nil; needsRespawn = nil; newCol = nil; newPos = nil; pCol = nil; pPos = nil; pVel = nil; r = nil; radius = nil; respawnRand = nil; rnd = nil; rotRand = nil; sampledCol = nil; stateCoord = nil; strideRand = nil; texCoord = nil; texDims = nil; timeBits = nil; uv = nil
+    _t = nil; a = nil; agentSeed = nil; angle = nil; attritionRate = nil; center = nil; centerSeed = nil; check_seed = nil; clusterId = nil; clusterSeed = nil; dCoord = nil; dDims = nil; needsRespawn = nil; newCol = nil; newPos = nil; pCol = nil; pPos = nil; pVel = nil; r = nil; radius = nil; respawnRand = nil; rnd = nil; rotRand = nil; sampledCol = nil; stateCoord = nil; strideRand = nil; texCoord = nil; texDims = nil; timeBits = nil; uv = nil
     stateCoord = rt.construct(2, rt.construct(2, rt.swizzle(ctx.frag_coord, 'xy')), 'int')
     uv = rt.construct(2, rt.fdiv(rt.swizzle(ctx.frag_coord, 'xy'), rt.construct(1, _u_stateSize)))
     agentSeed = rt.binary('+', rt.construct(1, rt.binary('+', rt.swizzle(stateCoord, 'x'), rt.binary('*', rt.swizzle(stateCoord, 'y'), _u_stateSize, 1, 'int'), 1, 'int'), 'uint'), rt.construct(1, _u_seed, 'uint'), 1, 'uint')
@@ -101,20 +103,31 @@ run_pixel = lambda do |ctx, out|
         end
       end
     end
-    texDims = rt.texture_size(_u_inputTex)
-    texCoord = rt.construct(2, rt.construct(2, rt.binary_raw('*', rt.swizzle(newPos, 'xy'), rt.construct_raw(2, rt.construct(2, texDims)), 2, 'float')), 'int')
-    sampledCol = rt.texel_fetch(_u_inputTex, texCoord, rt.i(0))
-    newCol = rt.construct(4, (rt.bool(rt.binary('>', rt.swizzle(sampledCol, 'a'), rt.f(0))) ? (sampledCol) : (rt.construct(4, rt.f(1)))))
+    sampledCol = rt.construct(4, 0.0)
+    dCoord = rt.construct(2, 0.0, 'int')
+    dDims = rt.construct(2, 0.0, 'int')
+    texCoord = rt.construct(2, 0.0, 'int')
+    texDims = rt.construct(2, 0.0, 'int')
+    if rt.bool(rt.binary('>', _u_diffuseActive, rt.f(0.5)))
+      dDims = rt.texture_size(_u_diffuseTex)
+      dCoord = rt.component_wise('clamp', rt.construct(2, rt.construct(2, rt.binary_raw('*', rt.swizzle(newPos, 'xy'), rt.construct_raw(2, rt.construct(2, dDims)), 2, 'float')), 'int'), rt.construct(2, rt.i(0), 'int'), rt.binary('-', dDims, rt.i(1), 2, 'int'))
+      sampledCol.replace((rt.texel_fetch(_u_diffuseTex, dCoord, rt.i(0))).map { |c| rt.f32(c) })
+    else
+      texDims = rt.texture_size(_u_inputTex)
+      texCoord = rt.construct(2, rt.construct(2, rt.binary_raw('*', rt.swizzle(newPos, 'xy'), rt.construct_raw(2, rt.construct(2, texDims)), 2, 'float')), 'int')
+      sampledCol.replace((rt.texel_fetch(_u_inputTex, texCoord, rt.i(0))).map { |c| rt.f32(c) })
+    end
+    newCol = rt.construct(4, (rt.bool((rt.bool(rt.binary('>', _u_diffuseActive, rt.f(0.5))) || rt.bool(rt.binary('>', rt.swizzle(sampledCol, 'a'), rt.f(0))) ? 1 : 0)) ? (sampledCol) : (rt.construct(4, rt.f(1)))))
     rotRand = rt.f(0.0)
     strideRand = rt.f(0.0)
     if rt.bool(needsRespawn)
       rotRand = hash__uint.call(rt.binary('+', agentSeed, rt.i(100), 1, 'uint'))
       strideRand = rt.binary('-', hash__uint.call(rt.binary('+', agentSeed, rt.i(101), 1, 'uint')), rt.f(0.5), 1, 'float')
-      g['outXYZ'].replace((rt.construct(4, newPos, rt.f(1))).map { |c| rt.f32(c) })
+      g['outXYZ'].replace((rt.construct(4, newPos, rt.f(2))).map { |c| rt.f32(c) })
       (begin g['outVel'][0] = rt.f32(rt.f(0)); g['outVel'][1] = rt.f32(rt.f(0)); g['outVel'][2] = rt.f32(rotRand); g['outVel'][3] = rt.f32(strideRand); g['outVel'] end)
       g['outRGBA'].replace((newCol).map { |c| rt.f32(c) })
     else
-      g['outXYZ'].replace((pPos).map { |c| rt.f32(c) })
+      g['outXYZ'].replace((rt.construct(4, rt.swizzle(pPos, 'xyz'), rt.f(1))).map { |c| rt.f32(c) })
       g['outVel'].replace((pVel).map { |c| rt.f32(c) })
       g['outRGBA'].replace((pCol).map { |c| rt.f32(c) })
     end

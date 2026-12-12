@@ -361,6 +361,9 @@ if [ -z "${PARITY_PID:-}" ]; then
   for f in $(printf '%s\n' "$NM_CHANGED_FILES" | tr ' ' '\n' | sed '/^$/d'); do
     case "$f" in
       lib/noisemaker_cpu/bundle/kernels/ruby/*.rb)
+        # A candidate can delete kernels when the source catalog drops an
+        # effect; a deleted kernel has no parity case to run.
+        [ -f "$f" ] || continue
         # Kernel files are named <family>__<effect>__<variant>.rb and several
         # variants of one effect share the case id <family>/<effect>.
         base=$(basename "$f" .rb)
@@ -372,16 +375,34 @@ if [ -z "${PARITY_PID:-}" ]; then
     esac
   done
   if [ -n "$parity_ids" ]; then
+    # Keep only ids the bundle still renders: a removed effect has no case,
+    # and parity-summary rejects unknown ids for the whole batch.
+    parity_ids=$(printf '%s\n' $parity_ids | sort -u | "$RUBY_BIN" -rjson -e '
+      catalog = JSON.parse(File.read("lib/noisemaker_cpu/bundle/metadata.json", encoding: "UTF-8"))["effects"]
+      STDIN.each_line do |line|
+        id = line.strip
+        puts id if !id.empty? && catalog.key?(id)
+      end' | tr '\n' ' ')
+  fi
+  if [ -n "$(printf '%s' "$parity_ids" | tr -d ' ')" ]; then
+    # Shard the parity ids the same way as the minitest selection so each
+    # invocation stays inside the bounded wall time and the shards together
+    # cover every changed id.
+    if [ -n "${NM_SHARD_COUNT:-}" ] && [ -n "${NM_SHARD_INDEX:-}" ] && [ "$NM_SHARD_COUNT" -gt 1 ]; then
+      parity_ids=$(printf '%s\n' $parity_ids | awk -v i="$NM_SHARD_INDEX" -v c="$NM_SHARD_COUNT" 'NR % c == i' | tr '\n' ' ')
+    fi
+  fi
+  if [ -n "$(printf '%s' "$parity_ids" | tr -d ' ')" ]; then
     echo "scripts/test: changed-path scope runs the parity gate for the changed kernels:$parity_ids" >&2
     PARITY_LOG=$(mktemp "${TMPDIR:-/tmp}/noisemaker-parity-gate.XXXXXX")
     ./scripts/parity-summary $parity_ids >"$PARITY_LOG" 2>&1 || { cat "$PARITY_LOG" >&2; rm -f "$PARITY_LOG"; exit 1; }
     tail -n 2 "$PARITY_LOG" >&2
     rm -f "$PARITY_LOG"
   elif [ -n "${NM_SHARD_COUNT:-}" ] && [ -n "${NM_SHARD_INDEX:-}" ]; then
-    PARITY_LOG=$(mktemp "${TMPDIR:-/tmp}/noisemaker-parity-gate.XXXXXX")
-    ./scripts/parity-summary --shard="$NM_SHARD_INDEX/$NM_SHARD_COUNT" >"$PARITY_LOG" 2>&1 || { cat "$PARITY_LOG" >&2; rm -f "$PARITY_LOG"; exit 1; }
-    tail -n 2 "$PARITY_LOG" >&2
-    rm -f "$PARITY_LOG"
+    : # This shard has no changed kernel to render. The whole-port parity gate
+      # belongs to the exact-source pass; running it here would exceed the
+      # bounded invocation.
+    echo "scripts/test: shard $NM_SHARD_INDEX/$NM_SHARD_COUNT has no changed kernel; the whole-port parity gate runs in the exact-source pass" >&2
   else
     echo "scripts/test: changed-path scope active; the whole-port parity gate runs in the exact-source pass" >&2
   fi
@@ -394,18 +415,18 @@ fi
 # structured evidence bound to this exact tree:
 #   PARITY-SUMMARY {"expected":N,"executed":N,"exact":N,"strict":N,"near":N,"defer":N,"skip":N,"fail":N,"missing":N}
 #
-# The entrypoint counts the full authority manifest (currently 210 ids) and
+# The entrypoint counts the full authority manifest (currently 203 ids) and
 # the port bundle now implements all of them (the reactive/mesh
 # external-input cases included), so the whole-port run exits 0 with nothing
 # missing. This suite accepts exactly the recorded authority state and
 # nothing else: the denominator must equal the recorded authority-manifest
-# size (210); near/defer/skip/fail/missing must be zero; every executed case
+# size (203); near/defer/skip/fail/missing must be zero; every executed case
 # must pass (exact + strict == executed and executed + missing == expected).
 # On the all-pass path there must be no not-in-bundle warning, so a changed
 # denominator with all cases passing also fails. Any difference, runtime or
 # oracle error, or unknown id still fails. When the authority manifest or the
 # bundle changes, update RECORDED_EXPECTED below.
-RECORDED_EXPECTED=210
+RECORDED_EXPECTED=203
 wait "$PARITY_PID" || true
 RC=$(cat "$PARITY_LOG.rc" 2>/dev/null || echo 1)
 OUT=$(cat "$PARITY_LOG" 2>/dev/null || true)

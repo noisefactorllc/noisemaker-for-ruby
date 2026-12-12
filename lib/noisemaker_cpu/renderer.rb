@@ -25,6 +25,7 @@ require_relative "dsl"
 require_relative "legacy_1x"
 require_relative "runtime"
 require_relative "surface"
+require_relative "view_context"
 require_relative "texture_format"
 require_relative "palette_data"
 require_relative "iteration"
@@ -244,7 +245,7 @@ module NoisemakerCpu
         "globalTime" => f32(time),
         "deltaTime" => f32(delta_time),
         "frame" => frame
-      )
+      ).tap { |u| NoisemakerCpu::ViewContext.write_globals(u, full_res[0].to_i, full_res[1].to_i) }
     end
 
     def self._surface_input(spec, name, inputs)
@@ -377,7 +378,7 @@ module NoisemakerCpu
       requested.is_a?(Numeric) ? requested : 60
     end
 
-    def self._pass_uniforms(pass, params, base_uniforms)
+    def self._pass_uniforms(pass, params, base_uniforms, effect_id = nil)
       uniforms = base_uniforms.dup
       (pass["uniforms"] || {}).each do |uniform_name, source|
         if source.is_a?(String) && params.key?(source)
@@ -387,6 +388,33 @@ module NoisemakerCpu
         elsif !(source.is_a?(String) && source == uniform_name && uniforms.key?(uniform_name))
           uniforms[uniform_name] = source
         end
+      end
+      # Pass-level compile-time defines (pointsRender/pointsBillboardRender's
+      # per-viewMode deposit variants). The reference bakes them in as
+      # #defines; this port declares them as ordinary uniforms and binds the
+      # literal value here, at the same precedence as a pass.uniforms literal.
+      (pass["defines"] || {}).each { |name, value| uniforms[name] = value }
+      _rotation_radians(effect_id, uniforms)
+    end
+
+    # The reference converts the `rotation` uniform from the definition's degrees
+    # to radians for these three renderers before binding it
+    # (src/runtime/renderer.js: withRotationRadians / RADIAN_ROTATION_RENDERERS).
+    RADIAN_ROTATION_RENDERERS = [
+      "render/renderLandscape3d",
+      "render/pointsRender",
+      "render/pointsBillboardRender"
+    ].freeze
+
+    def self._rotation_radians(effect_id, uniforms)
+      return uniforms unless RADIAN_ROTATION_RENDERERS.include?(effect_id)
+
+      degrees = uniforms["rotation"]
+      case degrees
+      when Numeric
+        uniforms["rotation"] = (degrees.to_f * Math::PI) / 180.0
+      when Array
+        uniforms["rotation"] = degrees.map { |d| (d.to_f * Math::PI) / 180.0 }
       end
       uniforms
     end
@@ -590,7 +618,7 @@ module NoisemakerCpu
       last_output = nil
 
       (eff["passes"] || []).each do |pass|
-        pass_uniforms = _pass_uniforms(pass, state["params"], base_uniforms)
+        pass_uniforms = _pass_uniforms(pass, state["params"], base_uniforms, "#{eff['namespace']}/#{eff['func']}")
         next unless _pass_active?(pass, pass_uniforms)
 
         repeat = _repeat_count(pass, pass_uniforms)
@@ -631,7 +659,8 @@ module NoisemakerCpu
               _canonical_uniforms(
                 width, height, time, seed, state["effect_uniforms"],
                 frame: frame, delta_time: delta_time, full_width: width, full_height: height
-              )
+              ),
+              "#{eff['namespace']}/#{eff['func']}"
             )
             ctx = NoisemakerCpu::Ctx.new(
               rt: rt,
@@ -664,7 +693,8 @@ module NoisemakerCpu
               _canonical_uniforms(
                 destination.width, destination.height, time, seed, state["effect_uniforms"],
                 frame: frame, delta_time: delta_time, full_width: width, full_height: height
-              )
+              ),
+              "#{eff['namespace']}/#{eff['func']}"
             )
             ctx = NoisemakerCpu::Ctx.new(
               rt: rt,
@@ -1011,7 +1041,7 @@ module NoisemakerCpu
             # An earlier pass's named attachment wins over a same-named
             # external input; external-input data textures (midiNoteGrid,
             # global_mesh0_*) bind from renderOptions.externalInputs.
-            surf = attachments[source] || inputs[source] ||
+            surf = attachments[source] || inputs[source] || surface_params[source] ||
               external_textures[source] || inputs[sampler_name] || result
             next if surf.nil?
 
@@ -1208,7 +1238,8 @@ module NoisemakerCpu
         end
       end
 
-      count = _iterated_count(owner_step["definition"], states[owner_index]["params"])
+      count_params = (states[owner_index]["params"] || {}).merge(owner_step["params"] || {})
+      count = _iterated_count(owner_step["definition"], count_params)
       if count <= 0 && group_input
         bundle = _chain_bundle(group_input)
         return group_input.clone unless _chain_bundle?(group_input)
@@ -1222,8 +1253,16 @@ module NoisemakerCpu
 
       group_resources = {}
       if group["loop"]
-        image = _chain_bundle(group_input)["image"]
-        raise "Loop iteration group requires an image input" if image.nil?
+        # A loop group can open with its own animated generator (upstream's
+        # withAnimatedInput), so the chain has no current image yet; the
+        # accumulator then takes the chain's render size.
+        image = group_input.nil? ? nil : _chain_bundle(group_input)["image"]
+        if image.nil?
+          unless group["steps"].first && group["steps"].first.dig("definition", "kind") == "generator"
+            raise "Loop iteration group requires an image input"
+          end
+          image = NoisemakerCpu::Surface.new(width, height)
+        end
 
         # Upstream scopes the loop accumulator by chain (a global that different
         # effects share keeps its chain scope), so a second loop region in the
@@ -1377,6 +1416,8 @@ module NoisemakerCpu
       rendered = surfaces[plan["render_surface"]]
       raise "Surface #{plan['render_surface']} has not been written" if rendered.nil?
 
+      # The rendered surface is the chain's output image; the 8-bit grid is
+      # applied by the sink (to_rgba8 / PNG encode), not in place here.
       rendered
     end
   end

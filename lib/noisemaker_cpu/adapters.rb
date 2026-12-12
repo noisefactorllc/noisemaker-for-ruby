@@ -131,10 +131,90 @@ module NoisemakerCpu
       end
 
       def self.quadrant_of_turns(turns) = f(4 * (turns - floor(turns)))
-      def self.sin(x) = quadrant_sine(quadrant_of_turns(f(x * INV_TAU)))
-      def self.sin_turns(turns) = quadrant_sine(quadrant_of_turns(turns))
-      def self.cos_turns(turns) = quadrant_sine(quadrant_of_turns(add(turns, 0.25)))
-      def self.cos_half_turns(turns) = quadrant_sine(quadrant_of_turns(fma32(turns, 0.5, 0.25)))
+
+      # M4 Metal sin/cos lowering: quarter-turn FMA reduction, then the
+      # hardware sin_pt_2 product with UQ0.23 input truncation and bias.
+      TWO_OVER_PI = 2.0 / Math::PI
+      HALF_PI = Math::PI / 2
+      TWO_OVER_PI_HI = f(TWO_OVER_PI)
+      TWO_OVER_PI_LO = f(TWO_OVER_PI - TWO_OVER_PI_HI)
+      TWO_OVER_PI_LO2 = f((TWO_OVER_PI - TWO_OVER_PI_HI) - TWO_OVER_PI_LO)
+      UQ0_23_SCALE = 8_388_608.0
+      SIN_PT2_BIAS = 2.0**-26
+      PI = f(3.14159265358979323846)
+
+      def self.negative_zero?(value) = value == 0 && 1.0.fdiv(value) < 0
+
+      def self.metal_sin_pt2_unrounded(y)
+        return 0.0 if y == 0
+
+        yq = (y * UQ0_23_SCALE).floor.fdiv(UQ0_23_SCALE)
+        quotient = yq == 0 ? HALF_PI : Math.sin(yq * HALF_PI).fdiv(yq)
+        y * f(quotient - SIN_PT2_BIAS)
+      end
+
+      def self.metal_sin_pt2_product(y) = f(metal_sin_pt2_unrounded(y))
+
+      def self.metal_reduce_quarter_turn(value)
+        x = f(value)
+        q = (x * TWO_OVER_PI + 0.5).floor
+        t =
+          if q.abs <= UQ0_23_SCALE
+            fma32(x, TWO_OVER_PI_LO2, fma32(x, TWO_OVER_PI_LO, fma32(x, TWO_OVER_PI_HI, -q)))
+          else
+            f(x * TWO_OVER_PI - q)
+          end
+        [q, t]
+      end
+
+      def self.metal_quarter_turn_sin(value)
+        return Float::NAN unless value.finite?
+        return value if value == 0
+
+        q, t = metal_reduce_quarter_turn(value)
+        quad = q % 4
+        ys = t.abs
+        if quad.odd?
+          mag = metal_sin_pt2_product(f(1 - ys))
+          neg = quad == 3
+        else
+          mag = metal_sin_pt2_product(ys)
+          neg = (quad == 2) != (t < 0 || negative_zero?(t))
+        end
+        neg ? -mag : mag
+      end
+
+      def self.metal_cos_product(value)
+        return Float::NAN unless value.finite?
+        return 1.0 if value == 0
+
+        q, t = metal_reduce_quarter_turn(value)
+        quad = q % 4
+        ys = t.abs
+        if quad.odd?
+          mag = metal_sin_pt2_unrounded(ys)
+          neg = (quad == 1) != (t < 0 || negative_zero?(t))
+        else
+          mag = metal_sin_pt2_unrounded(f(1 - ys))
+          neg = quad == 2
+        end
+        neg ? -mag : mag
+      end
+
+      def self.metal_quarter_turn_cos(value) = f(metal_cos_product(value))
+      def self.metal_cosine_weight(value) = f(0.5 - 0.5 * metal_cos_product(value))
+
+      def self.metal_rotate_mat2_vec2(matrix, uv)
+        vx = f(uv[0])
+        vy = f(uv[1])
+        [fma32(f(matrix[0]), vx, f(f(matrix[2]) * vy)),
+         fma32(f(matrix[3]), vy, f(f(matrix[1]) * vx))]
+      end
+
+      def self.sin(x) = metal_quarter_turn_sin(x)
+      def self.cos(x) = metal_quarter_turn_cos(x)
+      def self.sin_turns(turns) = sin(mul(turns, TAU))
+      def self.cos_turns(turns) = cos(mul(turns, TAU))
       def self.periodic_value(time, value) = fma32(sin_turns(sub(time, value)), 0.5, 0.5)
 
       C289 = f(1.0.fdiv(289))
@@ -216,18 +296,18 @@ module NoisemakerCpu
         [maximum(floor(div(mul(freq, height), width)), 1), freq]
       end
 
-      def self.value_noise_hash(cx, cy, cz, seed)
+      def self.value_noise_hash(cx, cy, cz, seed, sin_value)
         value = fma32(seed, f(0.001), dot3(cx, cy, cz, f(12.9898), f(78.233), f(37.719)))
-        fract(mul(sin(value), HASH3))
+        fract(mul(sin_value.call(value), HASH3))
       end
 
       def self.fade(value) = mul(mul(value, value), fma32(-2, value, 3))
       def self.lerp(a, b, t) = fma32(sub(b, a), t, a)
 
-      def self.value_noise_3d(x, y, z, seed)
+      def self.value_noise_3d(x, y, z, seed, sin_value)
         cx, cy, cz = floor(x), floor(y), floor(z)
         tx, ty, tz = fade(sub(x, cx)), fade(sub(y, cy)), fade(sub(z, cz))
-        h = ->(dx, dy, dz) { value_noise_hash(cx + dx, cy + dy, cz + dz, seed) }
+        h = ->(dx, dy, dz) { value_noise_hash(cx + dx, cy + dy, cz + dz, seed, sin_value) }
         x00 = lerp(h.call(0, 0, 0), h.call(1, 0, 0), tx)
         x10 = lerp(h.call(0, 1, 0), h.call(1, 1, 0), tx)
         x01 = lerp(h.call(0, 0, 1), h.call(1, 0, 1), tx)
@@ -331,8 +411,9 @@ module NoisemakerCpu
           end
           time_scaled = mul(mul(time, speed), f(0.1))
           noise_seed = fma32(seed, 31, f(19.37))
-          scan_base0 = value_noise_3d(0, 0, time_scaled, noise_seed)
-          scan_base1 = value_noise_3d(1, 0, time_scaled, noise_seed)
+          sin_value = ->(v) { sin(v) }
+          scan_base0 = value_noise_3d(0, 0, time_scaled, noise_seed, sin_value)
+          scan_base1 = value_noise_3d(1, 0, time_scaled, noise_seed, sin_value)
           scan_row = ->(row) { trunc(floor(div(row, 2.5))) % 2 == 0 ? scan_base0 : scan_base1 }
           sample_scanline = lambda do |sample_x, sample_y|
             wx = fma32(-floor(div(sample_x, width)), width, sample_x)
@@ -347,17 +428,18 @@ module NoisemakerCpu
             mix(mix(top, top, xf), mix(bottom, bottom, xf), yf)
           end
           seed_hash = lambda do |offset|
-            turns = fma32(seed, f(73 * INV_TAU), f(f(17 + f(offset)) * INV_TAU))
-            fract(mul(quadrant_sine(quadrant_of_turns(turns)), HASH))
+            base = add(17.0, f(offset))
+            fract(mul(sin(add(mul(seed, f(73)), base)), HASH))
           end
           displacement_base = fma32(seed_hash.call(0.37), f(0.00625), f(0.0125))
           displacement_pixels = mul(mul(displacement_base, width), seed_hash.call(0.73))
           hue_shift = fma32(seed_hash.call(1.91), 0.25, -0.125)
           vignette_alpha = mul(seed_hash.call(3.17), f(0.175))
           blend_cosine = lambda do |a, b, value|
-            c = cos_half_turns(clamp01(value))
-            weight = mul(sub(1, c), 0.5)
-            fma32(b, weight, mul(a, fma32(0.5, c, 0.5)))
+            # Two fused operations preserve the tap when the result is just
+            # below an integer; rounding the weight first changes texelFetch.
+            weight = metal_cosine_weight(mul(clamp01(value), PI))
+            fma32(b, weight, fma32(-a, weight, a))
           end
           blend_scan = ->(value, scan) { mix(value, mul(add(value, scan), scan), 0.5) }
           x, y = div(add(gx, tile_offset[0]), rs), div(add(gy, tile_offset[1]), rs)

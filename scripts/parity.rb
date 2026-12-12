@@ -145,7 +145,8 @@ js_effect = lambda do |effect_id, out, input_png, params|
   else
     params.each { |name, value| cmd += ["--param", "#{name}=#{value}"] }
   end
-  _stdout, stderr, status = Open3.capture3(*cmd, chdir: cpu_dir, stdin_data: program || "")
+  _stdout, stderr, status = Open3.capture3({ "NOISEMAKER_CPU_DIR" => cpu_dir }, *cmd,
+                                           chdir: cpu_dir, stdin_data: program || "")
   raise "oracle failed: #{stderr}" unless status.success?
 
   bytes =

@@ -6,7 +6,7 @@ require_relative "../lib/noisemaker_cpu/kernel_cache"
 require_relative "../lib/noisemaker_cpu/pass_runner"
 
 class TestCpuAdapterSync < Minitest::Test
-  # Raw f32 captures from CPU 4aeb3e1e028b2dc412401f7b7f17c014c603bf14,
+  # Raw f32 captures from CPU 84e8c7e393225dd467aecaa8273431f63a44fa72,
   # using crtFactory/snowFactory + GlslCpuRuntime and the input below.
   FIXTURES = File.expand_path("fixtures/cpu-adapter-sync", __dir__)
   CASES = [

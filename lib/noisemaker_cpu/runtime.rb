@@ -756,6 +756,91 @@ module NoisemakerCpu
       IVec.new(r)
     end
 
+    # W25 F1 shared hash/random/lattice helpers. The oracle replaces the
+    # `nm_*` GLSL functions with runtime natives, so port the natives
+    # directly instead of compiling their GLSL bodies (u32 range ops).
+    def nm_hash_u32(u)
+      NoisemakerCpu::UintMath.hash_uint_lcg(u.to_i & U32)
+    end
+
+    # The procedural film shaders (filter/fibers, filter/strayHair) define a
+    # local `nm_hash_u32` with the short murmur body. The oracle keeps it
+    # inline and applies ToInt32 shifts and a 32-bit seed multiply, so the
+    # port routes it to the matching u32 natives.
+    def nm_murmur_u32(x)
+      t = x.to_i & U32
+      h = NoisemakerCpu::UintMath.umul(t ^ (t >> 15), 0x85ebca6b)
+      h ^ (h >> 13)
+    end
+
+    def nm_ushr_u32(x, n)
+      NoisemakerCpu::UintMath.ushr(x.to_i & U32, n.to_i & 31)
+    end
+
+    def nm_imul_u32(a, b)
+      NoisemakerCpu::UintMath.umul(a.to_i & U32, b.to_i & U32)
+    end
+
+    def nm_hash_uvec2(v)
+      v = v.is_a?(Array) ? v : [v]
+      nm_hash_u32(UintMath_component(v, 0) ^ nm_hash_u32(UintMath_component(v, 1)))
+    end
+
+    def nm_hash_uvec3(v)
+      v = v.is_a?(Array) ? v : [v]
+      inner = UintMath_component(v, 1) ^ nm_hash_u32(UintMath_component(v, 2))
+      nm_hash_u32(UintMath_component(v, 0) ^ nm_hash_u32(inner))
+    end
+
+    def nm_hash_uvec4(v)
+      v = v.is_a?(Array) ? v : [v]
+      i3 = UintMath_component(v, 2) ^ nm_hash_u32(UintMath_component(v, 3))
+      i2 = UintMath_component(v, 1) ^ nm_hash_u32(i3)
+      nm_hash_u32(UintMath_component(v, 0) ^ nm_hash_u32(i2))
+    end
+
+    def nm_hash_to_unorm(h)
+      f32(((h.to_i & U32) >> 8) * (1.0 / 16777216.0))
+    end
+
+    def nm_seed_u32(seed)
+      seed.to_i & U32
+    end
+
+    def nm_rand_u32(seed, index)
+      nm_hash_u32((seed.to_i & U32) ^ nm_hash_u32(index))
+    end
+
+    def nm_rand_f32(seed, index)
+      nm_hash_to_unorm(nm_rand_u32(seed, index))
+    end
+
+    def nm_lattice_i32(x)
+      x.to_f.floor.to_i
+    end
+
+    def nm_lattice_ivec2(p)
+      IVec.new([p[0].to_f.floor.to_i, p[1].to_f.floor.to_i])
+    end
+
+    def nm_lattice_ivec3(p)
+      IVec.new([p[0].to_f.floor.to_i, p[1].to_f.floor.to_i, p[2].to_f.floor.to_i])
+    end
+
+    def nm_cell_hash2(cell, seed)
+      nm_hash_u32(UintMath_component(cell, 0) ^ nm_hash_u32(UintMath_component(cell, 1) ^ nm_hash_u32(seed)))
+    end
+
+    def nm_cell_hash3(cell, seed)
+      i2 = UintMath_component(cell, 1) ^ nm_hash_u32(UintMath_component(cell, 2) ^ nm_hash_u32(seed))
+      nm_hash_u32(UintMath_component(cell, 0) ^ nm_hash_u32(i2))
+    end
+
+    def UintMath_component(v, i)
+      v.is_a?(Array) ? (v[i].to_i & U32) : v.to_i & U32
+    end
+    private :UintMath_component
+
     def hash_uint(x)
       NoisemakerCpu::UintMath.hash_uint32(x.to_i & U32)
     end

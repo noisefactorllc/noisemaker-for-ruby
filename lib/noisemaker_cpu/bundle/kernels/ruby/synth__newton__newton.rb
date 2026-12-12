@@ -3,7 +3,7 @@ run_pixel = lambda do |ctx, out|
   rt = ctx.rt
   u = ctx.uniforms
   g = {}
-  df64_quick_two_sum__float_float = df64_two_sum__float_float = df64_two_prod__float_float = df64_add__vec2_vec2 = df64_sub__vec2_vec2 = df64_mul__vec2_vec2 = df64_mul_f__vec2_float = df64_from__float = df64_to_float__vec2 = df64_cmul__vec2_vec2_vec2_vec2_vec2_vec2 = transformCoords_df64__vec2_vec2_vec2_float_float_vec2_vec2 = getPOI__int = main__void = nil
+  pin__float = df64_quick_two_sum__float_float = df64_two_sum__float_float = df64_two_prod__float_float = df64_add__vec2_vec2 = df64_sub__vec2_vec2 = df64_mul__vec2_vec2 = df64_mul_f__vec2_float = df64_from__float = df64_to_float__vec2 = df64_cmul__vec2_vec2_vec2_vec2_vec2_vec2 = transformCoords_df64__vec2_vec2_vec2_float_float_vec2_vec2 = getPOI__int = main__void = nil
   _retc = nil
   _u_resolution = u.key?('resolution') ? u['resolution'] : rt.construct(2, 0.0)
   _u_tileOffset = u.key?('tileOffset') ? u['tileOffset'] : rt.construct(2, 0.0)
@@ -31,29 +31,32 @@ run_pixel = lambda do |ctx, out|
   g['PI'] = rt.f(3.1415927410125732)
   g['TAU'] = rt.f(6.2831854820251465)
   g['PHI'] = rt.f(1.6180340051651001)
+  pin__float = lambda do |x|
+    return rt.uint_bits_to_float(rt.binary('^', rt.float_bits_to_uint(x), rt.construct(1, rt.binary('<', rt.swizzle(_u_resolution, 'x'), rt.f(0)), 'uint'), 1, 'uint'))
+  end
   df64_quick_two_sum__float_float = lambda do |a, b|
     e = nil; s = nil
-    s = rt.binary('+', a, b, 1, 'float')
-    e = rt.binary('-', b, rt.binary('-', s, a, 1, 'float'), 1, 'float')
+    s = pin__float.call(rt.binary('+', a, b, 1, 'float'))
+    e = pin__float.call(rt.binary('-', b, pin__float.call(rt.binary('-', s, a, 1, 'float')), 1, 'float'))
     return rt.construct(2, s, e)
   end
   df64_two_sum__float_float = lambda do |a, b|
     e = nil; s = nil; v = nil
-    s = rt.binary('+', a, b, 1, 'float')
-    v = rt.binary('-', s, a, 1, 'float')
-    e = rt.binary('+', rt.binary('-', a, rt.binary('-', s, v, 1, 'float'), 1, 'float'), rt.binary('-', b, v, 1, 'float'), 1, 'float')
+    s = pin__float.call(rt.binary('+', a, b, 1, 'float'))
+    v = pin__float.call(rt.binary('-', s, a, 1, 'float'))
+    e = pin__float.call(rt.binary('+', pin__float.call(rt.binary('-', a, pin__float.call(rt.binary('-', s, v, 1, 'float')), 1, 'float')), pin__float.call(rt.binary('-', b, v, 1, 'float')), 1, 'float'))
     return rt.construct(2, s, e)
   end
   df64_two_prod__float_float = lambda do |a, b|
     ah = nil; al = nil; bh = nil; bl = nil; ca = nil; cb = nil; e = nil; p = nil
-    p = rt.binary('*', a, b, 1, 'float')
-    ca = rt.binary('*', rt.f(4097), a, 1, 'float')
-    ah = rt.binary('-', ca, rt.binary('-', ca, a, 1, 'float'), 1, 'float')
-    al = rt.binary('-', a, ah, 1, 'float')
-    cb = rt.binary('*', rt.f(4097), b, 1, 'float')
-    bh = rt.binary('-', cb, rt.binary('-', cb, b, 1, 'float'), 1, 'float')
-    bl = rt.binary('-', b, bh, 1, 'float')
-    e = rt.binary('+', rt.binary('+', rt.binary('+', rt.binary('-', rt.binary('*', ah, bh, 1, 'float'), p, 1, 'float'), rt.binary('*', ah, bl, 1, 'float'), 1, 'float'), rt.binary('*', al, bh, 1, 'float'), 1, 'float'), rt.binary('*', al, bl, 1, 'float'), 1, 'float')
+    p = pin__float.call(rt.binary('*', a, b, 1, 'float'))
+    ca = pin__float.call(rt.binary('*', rt.f(4097), a, 1, 'float'))
+    ah = pin__float.call(rt.binary('-', ca, pin__float.call(rt.binary('-', ca, a, 1, 'float')), 1, 'float'))
+    al = pin__float.call(rt.binary('-', a, ah, 1, 'float'))
+    cb = pin__float.call(rt.binary('*', rt.f(4097), b, 1, 'float'))
+    bh = pin__float.call(rt.binary('-', cb, pin__float.call(rt.binary('-', cb, b, 1, 'float')), 1, 'float'))
+    bl = pin__float.call(rt.binary('-', b, bh, 1, 'float'))
+    e = rt.binary('+', pin__float.call(rt.binary('+', pin__float.call(rt.binary('+', pin__float.call(rt.binary('-', pin__float.call(rt.binary('*', ah, bh, 1, 'float')), p, 1, 'float')), pin__float.call(rt.binary('*', ah, bl, 1, 'float')), 1, 'float')), pin__float.call(rt.binary('*', al, bh, 1, 'float')), 1, 'float')), pin__float.call(rt.binary('*', al, bl, 1, 'float')), 1, 'float')
     return rt.construct(2, p, e)
   end
   df64_add__vec2_vec2 = lambda do |a, b|

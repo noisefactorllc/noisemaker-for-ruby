@@ -3,7 +3,7 @@ run_pixel = lambda do |ctx, out|
   rt = ctx.rt
   u = ctx.uniforms
   g = {}
-  pcg__uvec3 = hash__vec2 = glyphPixel__int_int_int = main__void = nil
+  pcg__uvec3 = hash__vec2 = glyphPixel__int_int_int = sampleInputAt__vec2_ivec2 = main__void = nil
   _retc = nil
   _u_inputTex = ctx.texture_binding('inputTex')
   _u_tileOffset = u.key?('tileOffset') ? u['tileOffset'] : rt.construct(2, 0.0)
@@ -251,8 +251,16 @@ run_pixel = lambda do |ctx, out|
     bit = rt.binary('&', rt.binary('>>', row, rt.binary('-', rt.i(4), x, 1, 'int'), 1, 'int'), rt.i(1), 1, 'int')
     return rt.construct(1, bit)
   end
+  sampleInputAt__vec2_ivec2 = lambda do |globalPx, texSize|
+    globalPx = rt.copy(globalPx, 'float')
+    texSize = rt.copy(texSize, 'int')
+    coord = nil; maxCoord = nil
+    maxCoord = rt.binary('-', texSize, rt.construct(2, rt.i(1), 'int'), 2, 'int')
+    coord = rt.component_wise('clamp', rt.binary('-', rt.construct(2, rt.construct(2, rt.component_wise('floor', globalPx)), 'int'), rt.construct(2, rt.construct(2, _u_tileOffset), 'int'), 2, 'int'), rt.construct(2, rt.i(0), 'int'), maxCoord)
+    return rt.texel_fetch(_u_inputTex, coord, rt.i(0))
+  end
   main__void = lambda do
-    cellCenter = nil; cellHash = nil; cellIndex = nil; cs = nil; csf = nil; glyphIdx = nil; glyphVal = nil; gx = nil; gy = nil; isTileRendering = nil; localPos = nil; luma = nil; pixelCoord = nil; resolution = nil; sampleUV = nil; srcColor = nil; texSize = nil; variant = nil
+    cellCenter = nil; cellHash = nil; cellIndex = nil; cs = nil; csf = nil; glyphIdx = nil; glyphVal = nil; gx = nil; gy = nil; isTileRendering = nil; localPos = nil; luma = nil; pixelCoord = nil; resolution = nil; srcColor = nil; texSize = nil; variant = nil
     texSize = rt.texture_size(_u_inputTex)
     resolution = rt.construct(2, texSize)
     pixelCoord = rt.construct(2, rt.binary_raw('+', rt.swizzle(ctx.frag_coord, 'xy'), _u_tileOffset, 2, 'float'))
@@ -268,11 +276,7 @@ run_pixel = lambda do |ctx, out|
     gy = rt.binary('-', rt.i(6), rt.component_wise('clamp', rt.construct(1, rt.component_wise('floor', rt.binary('*', rt.swizzle(localPos, 'y'), rt.f(7), 1, 'float')), 'int'), rt.i(0), rt.i(6)), 1, 'int')
     gx = rt.component_wise('clamp', gx, rt.i(0), rt.i(4))
     cellCenter = rt.construct(2, rt.binary_raw('*', rt.binary_raw('+', cellIndex, rt.f(0.5), 2, 'float'), csf, 2, 'float'))
-    sampleUV = rt.construct(2, rt.fdiv(rt.binary_raw('-', cellCenter, _u_tileOffset, 2, 'float'), resolution))
-    if rt.bool(isTileRendering)
-      sampleUV.replace((rt.component_wise('clamp', sampleUV, rt.f(0), rt.f(1))).map { |c| rt.f32(c) })
-    end
-    srcColor = rt.texture(_u_inputTex, sampleUV)
+    srcColor = sampleInputAt__vec2_ivec2.call(cellCenter, texSize)
     luma = rt.dot(rt.swizzle(srcColor, 'rgb'), rt.construct(3, rt.f(0.29899999499320984), rt.f(0.58700001239776611), rt.f(0.11400000005960464)))
     glyphIdx = rt.construct(1, rt.component_wise('floor', rt.binary('*', luma, rt.construct(1, g['GLYPH_COUNT']), 1, 'float')), 'int')
     glyphIdx = rt.component_wise('clamp', glyphIdx, rt.i(0), rt.binary('-', g['GLYPH_COUNT'], rt.i(1), 1, 'int'))

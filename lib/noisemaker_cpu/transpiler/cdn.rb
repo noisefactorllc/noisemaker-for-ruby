@@ -240,7 +240,8 @@ module NoisemakerCpu
       # Locate key's value: object-literal `key: value` or class-field `"key", value`.
       def self._find_value_start(text, key)
         k = Regexp.escape(key)
-        m = text.match(/(?:\b#{k}\b\s*:|["']#{k}["']\s*,)\s*/)
+        m = text.match(/\b#{k}\b\s*:\s*/) ||
+            text.match(/["']#{k}["']\s*,\s*(?!["'])/)
         m ? m.end(0) : nil
       end
 
@@ -484,6 +485,26 @@ module NoisemakerCpu
         end
       end
 
+      # Deprecated parameter names, as upstream's `paramAliases` map
+      # (old name -> canonical name). The CDN payload writes them as an
+      # embedded object literal with bare keys and escaped quotes
+      # (`paramAliases:{source:"seedVol"}`), which the JSON5 literal reader
+      # does not accept, so scan the key/value string pairs directly. The
+      # constructor writes `this.paramAliases=e.paramAliases`, so take the
+      # last object-literal occurrence.
+      def self._parse_param_aliases(region)
+        starts = []
+        region.to_enum(:scan, /\bparamAliases\b\s*:\s*\{/).each { starts << Regexp.last_match.end(0) - 1 }
+        return nil if starts.empty?
+
+        body = _extract_balanced(region, starts.last)
+        pairs = {}
+        body.scan(/([A-Za-z_$][\w$]*|\\?"[^"\\]*\\?")\s*:\s*\\?"([^"\\]*)\\?"/) do |key, value|
+          pairs[key] = value
+        end
+        pairs.empty? ? nil : pairs
+      end
+
       def self._parse_field(region, effect_id, key, default)
         start = _find_value_start(region, key)
         return default if start.nil?
@@ -570,6 +591,15 @@ module NoisemakerCpu
         ordered_object_keys(_extract_balanced(doc_text, m.end(0)))
       end
 
+      # The payload writes definition scalars through a helper call
+      # (`n(this,"externalTexture","textTex")`) instead of an object property,
+      # so `externalTexture:` never appears in the definition literal. Read the
+      # helper form to recover which host texture the effect needs.
+      def self._constructor_string(text, key)
+        match = text.match(/\(this\s*,\s*"#{Regexp.escape(key)}"\s*,\s*"([^"]*)"/)
+        match && match[1]
+      end
+
       def self.fetch_effect(effect_id, version = nil)
         version ||= CDN_VERSION
         # Cache the EXTRACTED data as JSON (no raw CDN .js ever hits disk).
@@ -613,13 +643,15 @@ module NoisemakerCpu
               "paramOrder" => param_order,
               "passes" => _parse_field(region, effect_id, "passes", []),
               "textures" => _parse_field(region, effect_id, "textures", {}),
-              "externalTexture" => _parse_field(region, effect_id, "externalTexture", nil),
+              "externalTexture" => (_parse_field(region, effect_id, "externalTexture", nil) ||
+                                    _constructor_string(bundle, "externalTexture")),
               "outputXyz" => _parse_field(region, effect_id, "outputXyz", nil),
               "outputVel" => _parse_field(region, effect_id, "outputVel", nil),
               "outputRgba" => _parse_field(region, effect_id, "outputRgba", nil),
               "outputTex" => _parse_field(region, effect_id, "outputTex", nil),
               "outputTex3d" => _parse_field(region, effect_id, "outputTex3d", nil),
               "outputGeo" => _parse_field(region, effect_id, "outputGeo", nil),
+              "paramAliases" => _parse_param_aliases(region),
               "programs" => _extract_programs(bundle),
             }
           end

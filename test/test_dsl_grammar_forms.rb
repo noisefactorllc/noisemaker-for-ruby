@@ -83,14 +83,14 @@ GRAMMAR_PAIRS = {
      "search synth3d, render\nnoise3d(seed: 1, volumeSize: 8).render3d().write(o0)\nrender(o0)\n"],
   ],
   "from" => [
-    ["search synth, filter\nfrom(classicNoisedeck, noise(seed: 3)).write(o0)\nrender(o0)\n",
-     "search classicNoisedeck\nnoise(seed: 3).write(o0)\nrender(o0)\n"],
+    ["search synth, filter\nfrom(synth, noise(seed: 3)).write(o0)\nrender(o0)\n",
+     "search synth\nnoise(seed: 3).write(o0)\nrender(o0)\n"],
     ["search synth\nnoise(seed: 1).from(filter, invert()).write(o0)\nrender(o0)\n",
      "search synth, filter\nnoise(seed: 1).invert().write(o0)\nrender(o0)\n"],
     ["search synth, mixer\nnoise(seed: 1).blendMode(tex: from(synth, solid(color: #ff0000)), mode: screen).write(o0)\nrender(o0)\n",
      "search synth, mixer\nsolid(color: #ff0000).write(o1)\nnoise(seed: 1).blendMode(tex: read(o1), mode: screen).write(o0)\nrender(o0)\n"],
-    ["search synth, filter\nlet n = from(classicNoisedeck, noise(seed: 3))\nn().write(o0)\nrender(o0)\n",
-     "search classicNoisedeck\nnoise(seed: 3).write(o0)\nrender(o0)\n"],
+    ["search synth, filter\nlet n = from(synth, noise(seed: 3))\nn().write(o0)\nrender(o0)\n",
+     "search synth\nnoise(seed: 3).write(o0)\nrender(o0)\n"],
   ],
 }.freeze
 
@@ -150,7 +150,7 @@ class TestDslGrammarForms < Minitest::Test
                  [plan["chains"][0]["steps"][1]["volume"], plan["chains"][0]["steps"][1]["geometry"]]
     value_form = step_params(READ3D_VALUE_FORM[0], "synth3d/cellularAutomata3d")
     plain = step_params(READ3D_VALUE_FORM[1], "synth3d/cellularAutomata3d")
-    assert_equal %w[vol1 geo1], [value_form["source"], value_form["geoSource"]]
+    assert_equal %w[vol1 geo1], [value_form["seedVol"], value_form["seedGeo"]]
     assert_equal plain, value_form
   end
 

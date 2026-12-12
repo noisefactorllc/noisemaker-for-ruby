@@ -3,8 +3,9 @@ run_pixel = lambda do |ctx, out|
   rt = ctx.rt
   u = ctx.uniforms
   g = {}
-  pcg__uvec3 = prng__vec3 = random__vec2 = map__float_float_float_float_float = periodicFunction__float = positiveModulo__int_int = constantFromLatticeWithOffset__vec2_vec2_float_float_ivec2 = constantFromLattice__vec2_vec2_float_float = constant__vec2_vec2_float_float = cubic__float = quadratic3__float_float_float_float = latticeValue__vec2_vec2_float_float = cubic3x3ValueNoise__vec2_vec2_float_float = blendBicubic__float_float_float_float_float = catmullRom3__float_float_float_float = catmullRom4__float_float_float_float_float = blendLinearOrCosine__float_float_float_int = constantOffset__vec2_vec2_float_float_ivec2 = bicubicValue__vec2_vec2_float_float = catmullRom3x3ValueNoise__vec2_vec2_float_float = catmullRom4x4ValueNoise__vec2_vec2_float_float = mod289__vec3 = mod289__vec2 = permute__vec3 = simplexValue__vec2_vec2_float_float = sineNoise__vec2_vec2_float_float = value__vec2_vec2_float_float = circles__vec2_float = rings__vec2_float = diamonds__vec2_float = shape__vec2_int_float = offset__vec2_vec2 = generate_octave__vec2_vec2_float_float_float = multires__vec2_vec2_int_float_float = main__void = nil
+  nm_hash_u32__uint = nm_hash_uvec2__uvec2 = nm_hash_uvec3__uvec3 = nm_hash_uvec4__uvec4 = nm_pcg3d__uvec3 = nm_hash_to_unorm__uint = nm_seed_u32__int = nm_rand_u32__uint_uint = nm_rand_f32__uint_uint = nm_lattice_i32__float = nm_lattice_ivec2__vec2 = nm_lattice_ivec3__vec3 = nm_cell_hash2__ivec2_uint = nm_cell_hash3__ivec3_uint = prng_i32__ivec3 = map__float_float_float_float_float = periodicFunction__float = positiveModulo__int_int = constantFromLatticeWithOffset__vec2_vec2_float_float_ivec2 = constantFromLattice__vec2_vec2_float_float = constant__vec2_vec2_float_float = cubic__float = quadratic3__float_float_float_float = latticeValue__vec2_vec2_float_float = cubic3x3ValueNoise__vec2_vec2_float_float = blendBicubic__float_float_float_float_float = catmullRom3__float_float_float_float = catmullRom4__float_float_float_float_float = blendLinearOrCosine__float_float_float_int = constantOffset__vec2_vec2_float_float_ivec2 = bicubicValue__vec2_vec2_float_float = catmullRom3x3ValueNoise__vec2_vec2_float_float = catmullRom4x4ValueNoise__vec2_vec2_float_float = mod289__vec3 = mod289__vec2 = permute__vec3 = simplexRawWithUvX__vec2_vec2_float = simplexRaw__vec2_vec2_float = simplexValueWithUvX__vec2_vec2_float_float = simplexValue__vec2_vec2_float_float = sineNoise__vec2_vec2_float_float = value__vec2_vec2_float_float = circles__vec2_float = rings__vec2_float = diamonds__vec2_float = shape__vec2_int_float = offset__vec2_vec2 = generate_octave__vec2_vec2_float_float_float = hsv2rgb__vec3 = rgb2hsv__vec3 = linear_srgb_from_oklab__vec3 = linearToSrgb__vec3 = multires__vec2_vec2_int_float_float = main__void = nil
   _retc = nil
+  _u__COLOR_MODE = u.key?('COLOR_MODE') ? u['COLOR_MODE'] : 0
   _u__LOOP_OFFSET = u.key?('LOOP_OFFSET') ? u['LOOP_OFFSET'] : 0
   _u__NOISE_TYPE = u.key?('NOISE_TYPE') ? u['NOISE_TYPE'] : 0
   _u_time = u.key?('time') ? u['time'] : rt.f(0.0)
@@ -18,30 +19,86 @@ run_pixel = lambda do |ctx, out|
   _u_ridges = u.key?('ridges') ? u['ridges'] : 0
   _u_loopScale = u.key?('loopScale') ? u['loopScale'] : rt.f(0.0)
   _u_speed = u.key?('speed') ? u['speed'] : rt.f(0.0)
-  _u_colorMode = u.key?('colorMode') ? u['colorMode'] : 0
   _u_wrap = u.key?('wrap') ? u['wrap'] : 0
+  _u_hueRotation = u.key?('hueRotation') ? u['hueRotation'] : rt.f(0.0)
+  _u_hueRange = u.key?('hueRange') ? u['hueRange'] : rt.f(0.0)
   g['fragColor'] = rt.construct(4, 0.0)
   g['globalCoord'] = rt.construct(2, 0.0)
-  pcg__uvec3 = lambda do |value|
-    value = rt.copy(value, 'uint')
-    return rt.pcg3d(value)
+  g['SIMPLEX_INV_NORM'] = rt.array([rt.f(2), rt.f(1.8287659883499146), rt.f(1.7973167896270752), rt.f(1.7906984090805054), rt.f(1.7892683744430542), rt.f(1.7889575958251953), rt.f(1.78889000415802), rt.f(1.7888752222061157)])
+  g['fwdA'] = rt.construct(9, rt.f(1), rt.f(1), rt.f(1), rt.f(0.39633777737617493), rt.unary('-', rt.f(0.10556134581565857)), rt.unary('-', rt.f(0.089484177529811859)), rt.f(0.21580375730991364), rt.unary('-', rt.f(0.063854172825813293)), rt.unary('-', rt.f(1.2914855480194092)))
+  g['fwdB'] = rt.construct(9, rt.f(4.0767245292663574), rt.unary('-', rt.f(1.2681437730789185)), rt.unary('-', rt.f(0.0041119884699583054)), rt.unary('-', rt.f(3.3072168827056885)), rt.f(2.6093323230743408), rt.unary('-', rt.f(0.70347630977630615)), rt.f(0.23075905442237854), rt.unary('-', rt.f(0.34113442897796631)), rt.f(1.7068625688552856))
+  nm_hash_u32__uint = lambda do |_u|
+    state = nil; word = nil
+    state = rt.to_uint(rt.binary('+', rt.umul(_u, rt.i(747796405)), rt.i(2891336453)))
+    word = rt.umul(rt.to_uint(rt.binary('^', rt.ushr(state, rt.binary('+', rt.ushr(state, rt.i(28)), rt.i(4))), state)), rt.i(277803737))
+    return rt.to_uint(rt.binary('^', rt.ushr(word, rt.i(22)), word))
   end
-  prng__vec3 = lambda do |p|
+  nm_hash_uvec2__uvec2 = lambda do |v|
+    v = rt.copy(v, 'uint')
+    return rt.nm_hash_u32(rt.binary('^', rt.swizzle(v, 'x'), rt.nm_hash_u32(rt.swizzle(v, 'y')), 1, 'uint'))
+  end
+  nm_hash_uvec3__uvec3 = lambda do |v|
+    v = rt.copy(v, 'uint')
+    return rt.nm_hash_u32(rt.binary('^', rt.swizzle(v, 'x'), rt.nm_hash_u32(rt.binary('^', rt.swizzle(v, 'y'), rt.nm_hash_u32(rt.swizzle(v, 'z')), 1, 'uint')), 1, 'uint'))
+  end
+  nm_hash_uvec4__uvec4 = lambda do |v|
+    v = rt.copy(v, 'uint')
+    return rt.nm_hash_u32(rt.binary('^', rt.swizzle(v, 'x'), rt.nm_hash_u32(rt.binary('^', rt.swizzle(v, 'y'), rt.nm_hash_u32(rt.binary('^', rt.swizzle(v, 'z'), rt.nm_hash_u32(rt.swizzle(v, 'w')), 1, 'uint')), 1, 'uint')), 1, 'uint'))
+  end
+  nm_pcg3d__uvec3 = lambda do |v|
+    v = rt.copy(v, 'uint')
+    v.replace(rt.binary('+', rt.binary('*', v, rt.i(1664525), 3, 'uint'), rt.i(1013904223), 3, 'uint'))
+    v = rt.assign_swizzle(v, 'x', rt.binary('+', rt.swizzle(v, 'x'), rt.binary('*', rt.swizzle(v, 'y'), rt.swizzle(v, 'z'), 1, 'uint'), 1, 'uint'))
+    v = rt.assign_swizzle(v, 'y', rt.binary('+', rt.swizzle(v, 'y'), rt.binary('*', rt.swizzle(v, 'z'), rt.swizzle(v, 'x'), 1, 'uint'), 1, 'uint'))
+    v = rt.assign_swizzle(v, 'z', rt.binary('+', rt.swizzle(v, 'z'), rt.binary('*', rt.swizzle(v, 'x'), rt.swizzle(v, 'y'), 1, 'uint'), 1, 'uint'))
+    v.replace(rt.binary('^', v, rt.binary('>>', v, rt.i(16), 3, 'uint'), 3, 'uint'))
+    v = rt.assign_swizzle(v, 'x', rt.binary('+', rt.swizzle(v, 'x'), rt.binary('*', rt.swizzle(v, 'y'), rt.swizzle(v, 'z'), 1, 'uint'), 1, 'uint'))
+    v = rt.assign_swizzle(v, 'y', rt.binary('+', rt.swizzle(v, 'y'), rt.binary('*', rt.swizzle(v, 'z'), rt.swizzle(v, 'x'), 1, 'uint'), 1, 'uint'))
+    v = rt.assign_swizzle(v, 'z', rt.binary('+', rt.swizzle(v, 'z'), rt.binary('*', rt.swizzle(v, 'x'), rt.swizzle(v, 'y'), 1, 'uint'), 1, 'uint'))
+    return v
+  end
+  nm_hash_to_unorm__uint = lambda do |h|
+    return rt.binary('*', rt.construct(1, rt.binary('>>', h, rt.i(8), 1, 'uint')), rt.f(5.9604644775390625e-08), 1, 'float')
+  end
+  nm_seed_u32__int = lambda do |seed|
+    return rt.construct(1, seed, 'uint')
+  end
+  nm_rand_u32__uint_uint = lambda do |seed, index|
+    return rt.nm_hash_uvec2(rt.construct(2, seed, index, 'uint'))
+  end
+  nm_rand_f32__uint_uint = lambda do |seed, index|
+    return rt.nm_hash_to_unorm(rt.nm_rand_u32(seed, index))
+  end
+  nm_lattice_i32__float = lambda do |x|
+    return rt.construct(1, rt.component_wise('floor', x), 'int')
+  end
+  nm_lattice_ivec2__vec2 = lambda do |p|
     p = rt.copy(p, 'float')
-    p = rt.assign_swizzle(p, 'x', (rt.bool(rt.binary('>=', rt.swizzle(p, 'x'), rt.f(0))) ? (rt.binary('*', rt.swizzle(p, 'x'), rt.f(2), 1, 'float')) : (rt.binary('+', rt.binary('*', rt.unary('-', rt.swizzle(p, 'x')), rt.f(2), 1, 'float'), rt.f(1), 1, 'float'))))
-    p = rt.assign_swizzle(p, 'y', (rt.bool(rt.binary('>=', rt.swizzle(p, 'y'), rt.f(0))) ? (rt.binary('*', rt.swizzle(p, 'y'), rt.f(2), 1, 'float')) : (rt.binary('+', rt.binary('*', rt.unary('-', rt.swizzle(p, 'y')), rt.f(2), 1, 'float'), rt.f(1), 1, 'float'))))
-    p = rt.assign_swizzle(p, 'z', (rt.bool(rt.binary('>=', rt.swizzle(p, 'z'), rt.f(0))) ? (rt.binary('*', rt.swizzle(p, 'z'), rt.f(2), 1, 'float')) : (rt.binary('+', rt.binary('*', rt.unary('-', rt.swizzle(p, 'z')), rt.f(2), 1, 'float'), rt.f(1), 1, 'float'))))
-    return rt.construct(3, rt.binary('/', rt.construct(3, rt.pcg3d(rt.construct(3, rt.construct(3, p), 'uint'))), rt.f(4294967296), 3, 'float'))
+    return rt.construct(2, rt.construct(2, rt.component_wise('floor', p)), 'int')
   end
-  random__vec2 = lambda do |st|
-    st = rt.copy(st, 'float')
-    return rt.swizzle(prng__vec3.call(rt.construct(3, (rt.swizzle(st, 'x')), (rt.swizzle(st, 'y')), (rt.f(0)))), 'x')
+  nm_lattice_ivec3__vec3 = lambda do |p|
+    p = rt.copy(p, 'float')
+    return rt.construct(3, rt.construct(3, rt.component_wise('floor', p)), 'int')
+  end
+  nm_cell_hash2__ivec2_uint = lambda do |cell, seed|
+    cell = rt.copy(cell, 'int')
+    return rt.nm_hash_uvec3(rt.construct(3, rt.construct(1, rt.swizzle(cell, 'x'), 'uint'), rt.construct(1, rt.swizzle(cell, 'y'), 'uint'), seed, 'uint'))
+  end
+  nm_cell_hash3__ivec3_uint = lambda do |cell, seed|
+    cell = rt.copy(cell, 'int')
+    return rt.nm_hash_uvec4(rt.construct(4, rt.construct(1, rt.swizzle(cell, 'x'), 'uint'), rt.construct(1, rt.swizzle(cell, 'y'), 'uint'), rt.construct(1, rt.swizzle(cell, 'z'), 'uint'), seed, 'uint'))
+  end
+  prng_i32__ivec3 = lambda do |p|
+    p = rt.copy(p, 'int')
+    folded = nil
+    folded = rt.construct(3, (rt.bool(rt.binary('>=', rt.swizzle(p, 'x'), rt.i(0))) ? (rt.binary('*', rt.construct(1, rt.swizzle(p, 'x'), 'uint'), rt.i(2), 1, 'uint')) : (rt.binary('+', rt.binary('*', rt.construct(1, rt.unary('-', rt.swizzle(p, 'x')), 'uint'), rt.i(2), 1, 'uint'), rt.i(1), 1, 'uint'))), (rt.bool(rt.binary('>=', rt.swizzle(p, 'y'), rt.i(0))) ? (rt.binary('*', rt.construct(1, rt.swizzle(p, 'y'), 'uint'), rt.i(2), 1, 'uint')) : (rt.binary('+', rt.binary('*', rt.construct(1, rt.unary('-', rt.swizzle(p, 'y')), 'uint'), rt.i(2), 1, 'uint'), rt.i(1), 1, 'uint'))), (rt.bool(rt.binary('>=', rt.swizzle(p, 'z'), rt.i(0))) ? (rt.binary('*', rt.construct(1, rt.swizzle(p, 'z'), 'uint'), rt.i(2), 1, 'uint')) : (rt.binary('+', rt.binary('*', rt.construct(1, rt.unary('-', rt.swizzle(p, 'z')), 'uint'), rt.i(2), 1, 'uint'), rt.i(1), 1, 'uint'))), 'uint')
+    return rt.construct(3, rt.binary('/', rt.construct(3, rt.pcg3d(folded)), rt.f(4294967296), 3, 'float'))
   end
   map__float_float_float_float_float = lambda do |value, inMin, inMax, outMin, outMax|
     return rt.binary('+', outMin, rt.binary('/', rt.binary('*', rt.binary('-', outMax, outMin, 1, 'float'), rt.binary('-', value, inMin, 1, 'float'), 1, 'float'), rt.binary('-', inMax, inMin, 1, 'float'), 1, 'float'), 1, 'float')
   end
   periodicFunction__float = lambda do |p|
-    return map__float_float_float_float_float.call(rt.component_wise('cos', rt.binary('*', p, rt.f(6.2831854820251465), 1, 'float')), rt.unary('-', rt.f(1)), rt.f(1), rt.f(0), rt.f(1))
+    return rt.binary('+', rt.binary('*', rt.component_wise('cos', rt.construct(1, rt.binary('*', p, rt.f(6.2831854820251465), 1, 'float'))), rt.f(0.5), 1, 'float'), rt.f(0.5), 1, 'float')
   end
   positiveModulo__int_int = lambda do |value, modulus|
     r = nil
@@ -250,15 +307,14 @@ run_pixel = lambda do |ctx, out|
     x = rt.copy(x, 'float')
     return mod289__vec3.call(rt.construct(3, ((((((x[0]) * (rt.f(34)))) + (rt.f(1)))) * (x[0])), ((((((x[1]) * (rt.f(34)))) + (rt.f(1)))) * (x[1])), ((((((x[2]) * (rt.f(34)))) + (rt.f(1)))) * (x[2]))))
   end
-  simplexValue__vec2_vec2_float_float = lambda do |st, freq, s, blend|
+  simplexRawWithUvX__vec2_vec2_float = lambda do |st, freq, uvX|
     st = rt.copy(st, 'float')
     freq = rt.copy(freq, 'float')
-    _C = nil; _g = nil; a0 = nil; h = nil; i = nil; i1 = nil; m = nil; ox = nil; p = nil; uv = nil; v = nil; x = nil; x0 = nil; x12 = nil
+    _C = nil; _g = nil; a0 = nil; h = nil; i = nil; i1 = nil; m = nil; ox = nil; p = nil; uv = nil; x = nil; x0 = nil; x12 = nil
     _C = rt.construct(4, rt.f(0.21132487058639526), rt.f(0.3660254180431366), rt.unary('-', rt.f(0.57735025882720947)), rt.f(0.024390242993831635))
-    uv = rt.construct(2, rt.binary_raw('*', st, freq, 2, 'float'))
-    uv = rt.assign_swizzle(uv, 'x', rt.binary_raw('+', rt.swizzle(uv, 'x'), s, 1, 'float'))
+    uv = rt.construct(2, uvX, rt.construct(1, rt.binary('*', rt.swizzle(st, 'y'), rt.swizzle(freq, 'y'), 1, 'float')))
     i = rt.component_wise('floor', rt.construct(2, ((uv[0]) + (rt.dot(uv, rt.swizzle(_C, 'yy')))), ((uv[1]) + (rt.dot(uv, rt.swizzle(_C, 'yy'))))))
-    x0 = rt.construct(2, rt.binary_raw('+', rt.binary_raw('-', uv, i, 2, 'float'), rt.dot(i, rt.swizzle(_C, 'xx')), 2, 'float'))
+    x0 = rt.construct(2, rt.binary_raw('+', rt.construct_raw(2, rt.construct(1, rt.binary('-', rt.swizzle(uv, 'x'), rt.swizzle(i, 'x'), 1, 'float')), rt.construct(1, rt.binary('-', rt.swizzle(uv, 'y'), rt.swizzle(i, 'y'), 1, 'float'))), rt.dot(i, rt.swizzle(_C, 'xx')), 2, 'float'))
     i1 = rt.construct(2, (rt.bool(rt.binary('>', rt.swizzle(x0, 'x'), rt.swizzle(x0, 'y'))) ? (rt.construct(2, rt.f(1), rt.f(0))) : (rt.construct(2, rt.f(0), rt.f(1)))))
     x12 = rt.construct(4, rt.binary_raw('+', rt.swizzle(x0, 'xyxy'), rt.swizzle(_C, 'xxzz'), 4, 'float'))
     x12 = rt.assign_swizzle(x12, 'xy', rt.binary_raw('-', rt.swizzle(x12, 'xy'), i1, 2, 'float'))
@@ -275,23 +331,38 @@ run_pixel = lambda do |ctx, out|
     _g = rt.construct(3, 0.0)
     _g = rt.assign_swizzle(_g, 'x', rt.binary('+', rt.binary('*', rt.swizzle(a0, 'x'), rt.swizzle(x0, 'x'), 1, 'float'), rt.binary('*', rt.swizzle(h, 'x'), rt.swizzle(x0, 'y'), 1, 'float'), 1, 'float'))
     _g = rt.assign_swizzle(_g, 'yz', rt.binary_raw('+', rt.binary_raw('*', rt.swizzle(a0, 'yz'), rt.swizzle(x12, 'xz'), 2, 'float'), rt.binary_raw('*', rt.swizzle(h, 'yz'), rt.swizzle(x12, 'yw'), 2, 'float'), 2, 'float'))
-    v = rt.binary('*', rt.f(130), rt.dot(m, _g), 1, 'float')
-    return periodicFunction__float.call(rt.binary('-', map__float_float_float_float_float.call(v, rt.unary('-', rt.f(1)), rt.f(1), rt.f(0), rt.f(1)), blend, 1, 'float'))
+    return rt.binary('*', rt.f(130), rt.dot(m, _g), 1, 'float')
+  end
+  simplexRaw__vec2_vec2_float = lambda do |st, freq, s|
+    st = rt.copy(st, 'float')
+    freq = rt.copy(freq, 'float')
+    return simplexRawWithUvX__vec2_vec2_float.call(st, freq, rt.construct(1, rt.binary('+', rt.construct(1, rt.binary('*', rt.swizzle(st, 'x'), rt.swizzle(freq, 'x'), 1, 'float')), s, 1, 'float')))
+  end
+  simplexValueWithUvX__vec2_vec2_float_float = lambda do |st, freq, uvX, blend|
+    st = rt.copy(st, 'float')
+    freq = rt.copy(freq, 'float')
+    return periodicFunction__float.call(rt.binary('-', map__float_float_float_float_float.call(simplexRawWithUvX__vec2_vec2_float.call(st, freq, uvX), rt.unary('-', rt.f(1)), rt.f(1), rt.f(0), rt.f(1)), blend, 1, 'float'))
+  end
+  simplexValue__vec2_vec2_float_float = lambda do |st, freq, s, blend|
+    st = rt.copy(st, 'float')
+    freq = rt.copy(freq, 'float')
+    return periodicFunction__float.call(rt.binary('-', map__float_float_float_float_float.call(simplexRaw__vec2_vec2_float.call(st, freq, s), rt.unary('-', rt.f(1)), rt.f(1), rt.f(0), rt.f(1)), blend, 1, 'float'))
   end
   sineNoise__vec2_vec2_float_float = lambda do |st, freq, s, blend|
     st = rt.copy(st, 'float')
     freq = rt.copy(freq, 'float')
-    a = nil; b = nil; c = nil; r1 = nil; r2 = nil; x = nil; y = nil
+    a = nil; b = nil; c = nil; r1 = nil; r2 = nil; si = nil; x = nil; y = nil
     st[0] = rt.f32(rt.binary('*', st[0], freq[0], 1, 'float')); st[1] = rt.f32(rt.binary('*', st[1], freq[1], 1, 'float'))
     st = rt.assign_swizzle(st, 'x', rt.binary_raw('+', rt.swizzle(st, 'x'), s, 1, 'float'))
     a = blend
     b = blend
     c = rt.binary('-', rt.f(1), blend, 1, 'float')
-    r1 = rt.construct(3, rt.binary('+', rt.construct(3, rt.binary('*', prng__vec3.call(rt.construct(3, (s), (s), (s))), rt.f(0.75), 3, 'float')), rt.f(0.125), 3, 'float'))
-    r2 = rt.construct(3, rt.binary('+', rt.construct(3, rt.binary('*', prng__vec3.call(rt.construct(3, (((s) + (rt.f(10)))), (((s) + (rt.f(10)))), (((s) + (rt.f(10)))))), rt.f(0.75), 3, 'float')), rt.f(0.125), 3, 'float'))
+    si = rt.construct(1, rt.component_wise('floor', rt.binary('+', s, rt.f(0.5), 1, 'float')), 'int')
+    r1 = rt.construct(3, rt.binary('+', rt.construct(3, rt.binary('*', prng_i32__ivec3.call(rt.construct(3, si, 'int')), rt.f(0.75), 3, 'float')), rt.f(0.125), 3, 'float'))
+    r2 = rt.construct(3, rt.binary('+', rt.construct(3, rt.binary('*', prng_i32__ivec3.call(rt.construct(3, rt.binary('+', si, rt.i(10), 1, 'int'), 'int')), rt.f(0.75), 3, 'float')), rt.f(0.125), 3, 'float'))
     x = rt.component_wise('sin', rt.binary('+', rt.binary('+', rt.binary('+', rt.binary('*', rt.swizzle(r1, 'x'), rt.swizzle(st, 'y'), 1, 'float'), rt.component_wise('sin', rt.binary('+', rt.binary('*', rt.swizzle(r1, 'y'), rt.swizzle(st, 'x'), 1, 'float'), a, 1, 'float')), 1, 'float'), rt.component_wise('sin', rt.binary('+', rt.binary('*', rt.swizzle(r1, 'z'), rt.swizzle(st, 'x'), 1, 'float'), b, 1, 'float')), 1, 'float'), c, 1, 'float'))
     y = rt.component_wise('sin', rt.binary('+', rt.binary('+', rt.binary('+', rt.binary('*', rt.swizzle(r2, 'x'), rt.swizzle(st, 'x'), 1, 'float'), rt.component_wise('sin', rt.binary('+', rt.binary('*', rt.swizzle(r2, 'y'), rt.swizzle(st, 'y'), 1, 'float'), b, 1, 'float')), 1, 'float'), rt.component_wise('sin', rt.binary('+', rt.binary('*', rt.swizzle(r2, 'z'), rt.swizzle(st, 'y'), 1, 'float'), c, 1, 'float')), 1, 'float'), a, 1, 'float'))
-    return rt.binary('+', rt.binary('*', rt.binary('+', x, y, 1, 'float'), rt.f(0.5), 1, 'float'), rt.f(0.5), 1, 'float')
+    return rt.binary('+', rt.binary('*', rt.binary('+', x, y, 1, 'float'), rt.f(0.25), 1, 'float'), rt.f(0.5), 1, 'float')
   end
   value__vec2_vec2_float_float = lambda do |st, freq, s, blend|
     st = rt.copy(st, 'float')
@@ -449,48 +520,197 @@ run_pixel = lambda do |ctx, out|
   generate_octave__vec2_vec2_float_float_float = lambda do |st, freq, s, blend, layer|
     st = rt.copy(st, 'float')
     freq = rt.copy(freq, 'float')
-    color = nil
+    baseX = nil; color = nil
     color = rt.construct(3, rt.f(0))
+    baseX = rt.f(0.0)
+    if rt.bool(rt.binary('==', _u__NOISE_TYPE, rt.i(10)))
+      baseX = rt.construct(1, rt.binary('+', rt.construct(1, rt.binary('*', rt.swizzle(st, 'x'), rt.swizzle(freq, 'x'), 1, 'float')), s, 1, 'float'))
+      color = rt.assign_swizzle(color, 'r', simplexValueWithUvX__vec2_vec2_float_float.call(st, freq, baseX, blend))
+      color = rt.assign_swizzle(color, 'g', simplexValueWithUvX__vec2_vec2_float_float.call(st, freq, rt.construct(1, rt.binary('+', baseX, rt.f(10), 1, 'float')), blend))
+      color = rt.assign_swizzle(color, 'b', simplexValueWithUvX__vec2_vec2_float_float.call(st, freq, rt.construct(1, rt.binary('+', baseX, rt.f(20), 1, 'float')), blend))
+      return color
+    end
     color = rt.assign_swizzle(color, 'r', value__vec2_vec2_float_float.call(st, freq, s, blend))
     color = rt.assign_swizzle(color, 'g', value__vec2_vec2_float_float.call(st, freq, rt.binary('+', s, rt.f(10), 1, 'float'), blend))
     color = rt.assign_swizzle(color, 'b', value__vec2_vec2_float_float.call(st, freq, rt.binary('+', s, rt.f(20), 1, 'float'), blend))
     return color
   end
-  multires__vec2_vec2_int_float_float = lambda do |st, freq, oct, s, blend|
-    st = rt.copy(st, 'float')
-    freq = rt.copy(freq, 'float')
-    _for0_first = nil; baseFreq = nil; color = nil; i = nil; layer = nil; multiplicand = nil; multiplier = nil
-    color = rt.construct(3, rt.f(0))
-    multiplicand = rt.f(0)
-    i = rt.i(1)
+  hsv2rgb__vec3 = lambda do |hsv|
+    hsv = rt.copy(hsv, 'float')
+    c = nil; h = nil; h6 = nil; m = nil; rgb = nil; s = nil; v = nil; x = nil
+    h = rt.component_wise('fract', rt.swizzle(hsv, 'x'))
+    s = rt.swizzle(hsv, 'y')
+    v = rt.swizzle(hsv, 'z')
+    c = rt.binary('*', v, s, 1, 'float')
+    h6 = rt.binary('*', h, rt.f(6), 1, 'float')
+    x = rt.binary('*', c, rt.binary('-', rt.f(1), rt.component_wise('abs', rt.binary('-', rt.binary('-', h6, rt.binary('*', rt.f(2), rt.component_wise('floor', rt.binary('*', h6, rt.f(0.5), 1, 'float')), 1, 'float'), 1, 'float'), rt.f(1), 1, 'float')), 1, 'float'), 1, 'float')
+    m = rt.binary('-', v, c, 1, 'float')
+    rgb = rt.construct(3, rt.f(0))
+    if rt.bool(rt.binary('<', h6, rt.f(1)))
+      (begin rgb[0] = rt.f32(c); rgb[1] = rt.f32(x); rgb[2] = rt.f32(rt.f(0)); rgb end)
+    else
+      if rt.bool(rt.binary('<', h6, rt.f(2)))
+        (begin rgb[0] = rt.f32(x); rgb[1] = rt.f32(c); rgb[2] = rt.f32(rt.f(0)); rgb end)
+      else
+        if rt.bool(rt.binary('<', h6, rt.f(3)))
+          (begin rgb[0] = rt.f32(rt.f(0)); rgb[1] = rt.f32(c); rgb[2] = rt.f32(x); rgb end)
+        else
+          if rt.bool(rt.binary('<', h6, rt.f(4)))
+            (begin rgb[0] = rt.f32(rt.f(0)); rgb[1] = rt.f32(x); rgb[2] = rt.f32(c); rgb end)
+          else
+            if rt.bool(rt.binary('<', h6, rt.f(5)))
+              (begin rgb[0] = rt.f32(x); rgb[1] = rt.f32(rt.f(0)); rgb[2] = rt.f32(c); rgb end)
+            else
+              (begin rgb[0] = rt.f32(c); rgb[1] = rt.f32(rt.f(0)); rgb[2] = rt.f32(x); rgb end)
+            end
+          end
+        end
+      end
+    end
+    return rt.construct(3, rt.binary_raw('+', rgb, rt.construct_raw(3, m), 3, 'float'))
+  end
+  rgb2hsv__vec3 = lambda do |rgb|
+    rgb = rt.copy(rgb, 'float')
+    _g = nil; b = nil; cmax = nil; cmin = nil; delta = nil; h = nil; r = nil; raw = nil; s = nil
+    r = rt.swizzle(rgb, 'r')
+    _g = rt.swizzle(rgb, 'g')
+    b = rt.swizzle(rgb, 'b')
+    cmax = rt.component_wise('max', r, rt.component_wise('max', _g, b))
+    cmin = rt.component_wise('min', r, rt.component_wise('min', _g, b))
+    delta = rt.binary('-', cmax, cmin, 1, 'float')
+    h = rt.f(0)
+    if rt.bool(rt.binary('!=', delta, rt.f(0)))
+      raw = rt.f(0.0)
+      if rt.bool(rt.binary('==', cmax, r))
+        raw = rt.binary('/', rt.binary('-', _g, b, 1, 'float'), delta, 1, 'float')
+        h = rt.binary('/', rt.binary('-', raw, rt.binary('*', rt.f(6), rt.component_wise('floor', rt.binary('/', raw, rt.f(6), 1, 'float')), 1, 'float'), 1, 'float'), rt.f(6), 1, 'float')
+      else
+        if rt.bool(rt.binary('==', cmax, _g))
+          h = rt.binary('/', rt.binary('+', rt.binary('/', rt.binary('-', b, r, 1, 'float'), delta, 1, 'float'), rt.f(2), 1, 'float'), rt.f(6), 1, 'float')
+        else
+          h = rt.binary('/', rt.binary('+', rt.binary('/', rt.binary('-', r, _g, 1, 'float'), delta, 1, 'float'), rt.f(4), 1, 'float'), rt.f(6), 1, 'float')
+        end
+      end
+    end
+    s = (rt.bool(rt.binary('==', cmax, rt.f(0))) ? (rt.f(0)) : (rt.binary('/', delta, cmax, 1, 'float')))
+    return rt.construct(3, h, s, cmax)
+  end
+  linear_srgb_from_oklab__vec3 = lambda do |c|
+    c = rt.copy(c, 'float')
+    lms = nil
+    lms = rt.construct(3, rt.matrix_mult(g['fwdA'], c, 3))
+    return rt.construct(3, rt.matrix_mult(g['fwdB'], rt.binary_raw('*', rt.binary_raw('*', lms, lms, 3, 'float'), lms, 3, 'float'), 3))
+  end
+  linearToSrgb__vec3 = lambda do |linear|
+    linear = rt.copy(linear, 'float')
+    _for0_first = nil; clamped = nil; i = nil; srgb = nil
+    clamped = rt.component_wise('clamp', linear, rt.f(0), rt.f(1))
+    srgb = rt.construct(3, rt.f(0))
+    i = rt.i(0)
     _for0_first = true
     (0..1048575).each do |_for0|
       unless _for0_first
         i = rt.binary('+', i, rt.i(1), 1, 'int')
       end
       _for0_first = false
+      unless rt.bool(rt.binary('<', i, rt.i(3)))
+        break
+      end
+      if rt.bool(rt.binary('<=', clamped[(i).to_i], rt.f(0.0031308000907301903)))
+        srgb[(i).to_i] = rt.f32(rt.binary('*', clamped[(i).to_i], rt.f(12.920000076293945), 1, 'float'))
+      else
+        srgb[(i).to_i] = rt.f32(rt.binary('-', rt.binary('*', rt.f(1.0549999475479126), rt.component_wise('pow', clamped[(i).to_i], rt.f(0.4166666567325592)), 1, 'float'), rt.f(0.054999999701976776), 1, 'float'))
+      end
+    end
+    return srgb
+  end
+  multires__vec2_vec2_int_float_float = lambda do |st, freq, oct, s, blend|
+    st = rt.copy(st, 'float')
+    freq = rt.copy(freq, 'float')
+    _for1_first = nil; baseFreq = nil; baseX = nil; color = nil; i = nil; invNorm = nil; invRms = nil; layer = nil; multiplier = nil; octCount = nil; octSeed = nil; raw = nil; w = nil; weightNormAcc = nil
+    color = rt.construct(3, rt.f(0))
+    weightNormAcc = rt.f(0)
+    octCount = rt.i(0)
+    multiplier = rt.f(2)
+    i = rt.i(1)
+    _for1_first = true
+    (0..1048575).each do |_for1|
+      unless _for1_first
+        i = rt.binary('+', i, rt.i(1), 1, 'int')
+      end
+      _for1_first = false
       unless rt.bool(rt.binary('<=', i, oct))
         break
       end
-      multiplier = rt.component_wise('pow', rt.f(2), rt.construct(1, i))
+      w = rt.binary('/', rt.f(1), multiplier, 1, 'float')
       baseFreq = rt.construct(2, rt.binary_raw('*', rt.binary_raw('*', freq, rt.f(0.5), 2, 'float'), multiplier, 2, 'float'))
-      multiplicand = rt.binary('+', multiplicand, rt.binary('/', rt.f(1), multiplier, 1, 'float'), 1, 'float')
-      layer = generate_octave__vec2_vec2_float_float_float.call(st, baseFreq, rt.binary('+', s, rt.binary('*', rt.f(10), rt.construct(1, i), 1, 'float'), 1, 'float'), blend, rt.construct(1, i))
-      color = rt.assign_swizzle(color, 'rgb', rt.binary_raw('+', rt.swizzle(color, 'rgb'), rt.binary_raw('/', layer, multiplier, 3, 'float'), 3, 'float'))
+      baseX = rt.f(0.0)
+      layer = rt.construct(3, 0.0)
+      octSeed = rt.f(0.0)
+      if rt.bool(rt.binary('==', _u__NOISE_TYPE, rt.i(10)))
+        octCount = rt.binary('+', octCount, rt.i(1), 1, 'int')
+        octSeed = rt.binary('+', s, rt.binary('*', rt.f(10), rt.construct(1, i), 1, 'float'), 1, 'float')
+        baseX = rt.construct(1, rt.binary('+', rt.construct(1, rt.binary('*', rt.swizzle(st, 'x'), rt.swizzle(baseFreq, 'x'), 1, 'float')), octSeed, 1, 'float'))
+        layer = rt.construct(3, simplexRawWithUvX__vec2_vec2_float.call(st, baseFreq, baseX), simplexRawWithUvX__vec2_vec2_float.call(st, baseFreq, rt.construct(1, rt.binary('+', baseX, rt.f(10), 1, 'float'))), simplexRawWithUvX__vec2_vec2_float.call(st, baseFreq, rt.construct(1, rt.binary('+', baseX, rt.f(20), 1, 'float'))))
+        color[0] = rt.f32(rt.binary('+', color[0], ((layer[0]) * (w)), 1, 'float')); color[1] = rt.f32(rt.binary('+', color[1], ((layer[1]) * (w)), 1, 'float')); color[2] = rt.f32(rt.binary('+', color[2], ((layer[2]) * (w)), 1, 'float'))
+      else
+        weightNormAcc = rt.binary('+', weightNormAcc, rt.binary('*', w, w, 1, 'float'), 1, 'float')
+        octSeed = rt.binary('+', s, rt.binary('*', rt.f(10), rt.construct(1, i), 1, 'float'), 1, 'float')
+        layer = generate_octave__vec2_vec2_float_float_float.call(st, baseFreq, octSeed, blend, rt.construct(1, i))
+        color[0] = rt.f32(rt.binary('+', color[0], ((((layer[0]) - (rt.f(0.5)))) * (w)), 1, 'float')); color[1] = rt.f32(rt.binary('+', color[1], ((((layer[1]) - (rt.f(0.5)))) * (w)), 1, 'float')); color[2] = rt.f32(rt.binary('+', color[2], ((((layer[2]) - (rt.f(0.5)))) * (w)), 1, 'float'))
+      end
+      multiplier = rt.binary('*', multiplier, rt.f(2), 1, 'float')
     end
-    color = rt.assign_swizzle(color, 'rgb', rt.binary_raw('/', rt.swizzle(color, 'rgb'), multiplicand, 3, 'float'))
-    if rt.bool(rt.binary('==', _u_colorMode, rt.i(0)))
+    invNorm = rt.f(0.0)
+    invRms = rt.f(0.0)
+    raw = rt.construct(3, 0.0)
+    if rt.bool(rt.binary('==', _u__NOISE_TYPE, rt.i(10)))
+      invNorm = rt.array_index(g['SIMPLEX_INV_NORM'], rt.binary('-', rt.component_wise('clamp', octCount, rt.i(1), rt.i(8)), rt.i(1), 1, 'int'))
+      raw = rt.construct(3, rt.binary_raw('*', color, invNorm, 3, 'float'))
+      (begin color[0] = rt.f32(periodicFunction__float.call(rt.binary('-', map__float_float_float_float_float.call(rt.swizzle(raw, 'r'), rt.unary('-', rt.f(1)), rt.f(1), rt.f(0), rt.f(1)), blend, 1, 'float'))); color[1] = rt.f32(periodicFunction__float.call(rt.binary('-', map__float_float_float_float_float.call(rt.swizzle(raw, 'g'), rt.unary('-', rt.f(1)), rt.f(1), rt.f(0), rt.f(1)), blend, 1, 'float'))); color[2] = rt.f32(periodicFunction__float.call(rt.binary('-', map__float_float_float_float_float.call(rt.swizzle(raw, 'b'), rt.unary('-', rt.f(1)), rt.f(1), rt.f(0), rt.f(1)), blend, 1, 'float'))); color end)
+    else
+      invRms = rt.binary('/', rt.f(1), rt.component_wise('sqrt', rt.component_wise('max', weightNormAcc, rt.f(9.999999960041972e-13))), 1, 'float')
+      color.replace((rt.component_wise('clamp', rt.construct(3, (((rt.f(0.5))) + (((color[0]) * (invRms)))), (((rt.f(0.5))) + (((color[1]) * (invRms)))), (((rt.f(0.5))) + (((color[2]) * (invRms))))), rt.f(0), rt.f(1))).map { |c| rt.f32(c) })
+    end
+    if rt.bool(rt.binary('==', _u__COLOR_MODE, rt.i(0)))
       if rt.bool(_u_ridges)
-        color = rt.assign_swizzle(color, 'b', rt.binary('-', rt.f(1), rt.component_wise('abs', rt.binary('-', rt.binary('*', rt.swizzle(color, 'b'), rt.f(2), 1, 'float'), rt.f(1), 1, 'float')), 1, 'float'))
+        color = rt.assign_swizzle(color, 'b', rt.binary('*', rt.binary('*', rt.f(4), rt.swizzle(color, 'b'), 1, 'float'), rt.binary('-', rt.f(1), rt.swizzle(color, 'b'), 1, 'float'), 1, 'float'))
       end
       return rt.construct(3, rt.swizzle(color, 'b'))
     else
-      if rt.bool(_u_ridges)
-        color = rt.assign_swizzle(color, 'r', rt.binary('-', rt.f(1), rt.component_wise('abs', rt.binary('-', rt.binary('*', rt.swizzle(color, 'r'), rt.f(2), 1, 'float'), rt.f(1), 1, 'float')), 1, 'float'))
-        color = rt.assign_swizzle(color, 'g', rt.binary('-', rt.f(1), rt.component_wise('abs', rt.binary('-', rt.binary('*', rt.swizzle(color, 'g'), rt.f(2), 1, 'float'), rt.f(1), 1, 'float')), 1, 'float'))
-        color = rt.assign_swizzle(color, 'b', rt.binary('-', rt.f(1), rt.component_wise('abs', rt.binary('-', rt.binary('*', rt.swizzle(color, 'b'), rt.f(2), 1, 'float'), rt.f(1), 1, 'float')), 1, 'float'))
+      if rt.bool(rt.binary('==', _u__COLOR_MODE, rt.i(1)))
+        if rt.bool(_u_ridges)
+          color.replace((rt.binary_raw('*', rt.binary_raw('*', rt.f(4), color, 3, 'float'), rt.binary_raw('-', rt.f(1), color, 3, 'float'), 3, 'float')).map { |c| rt.f32(c) })
+        end
+        return color
+      else
+        if rt.bool(rt.binary('==', _u__COLOR_MODE, rt.i(2)))
+          color.replace((rgb2hsv__vec3.call(color)).map { |c| rt.f32(c) })
+          color = rt.assign_swizzle(color, 'r', rt.component_wise('fract', rt.binary('-', rt.binary('+', rt.swizzle(color, 'r'), rt.f(1), 1, 'float'), rt.binary('/', _u_hueRotation, rt.f(360), 1, 'float'), 1, 'float')))
+          if rt.bool(_u_ridges)
+            color = rt.assign_swizzle(color, 'b', rt.binary('*', rt.binary('*', rt.f(4), rt.swizzle(color, 'b'), 1, 'float'), rt.binary('-', rt.f(1), rt.swizzle(color, 'b'), 1, 'float'), 1, 'float'))
+          end
+          return hsv2rgb__vec3.call(color)
+        else
+          if rt.bool(rt.binary('==', _u__COLOR_MODE, rt.i(3)))
+            color = rt.assign_swizzle(color, 'g', rt.binary('+', rt.binary('*', rt.swizzle(color, 'g'), rt.unary('-', rt.f(0.50900000333786011)), 1, 'float'), rt.f(0.27599999308586121), 1, 'float'))
+            color = rt.assign_swizzle(color, 'b', rt.binary('+', rt.binary('*', rt.swizzle(color, 'b'), rt.unary('-', rt.f(0.50900000333786011)), 1, 'float'), rt.f(0.19799999892711639), 1, 'float'))
+            color.replace((linearToSrgb__vec3.call(linear_srgb_from_oklab__vec3.call(color))).map { |c| rt.f32(c) })
+            color.replace((rgb2hsv__vec3.call(color)).map { |c| rt.f32(c) })
+            color = rt.assign_swizzle(color, 'r', rt.component_wise('fract', rt.binary('-', rt.binary('+', rt.swizzle(color, 'r'), rt.f(1), 1, 'float'), rt.binary('/', _u_hueRotation, rt.f(360), 1, 'float'), 1, 'float')))
+            if rt.bool(_u_ridges)
+              color = rt.assign_swizzle(color, 'b', rt.binary('*', rt.binary('*', rt.f(4), rt.swizzle(color, 'b'), 1, 'float'), rt.binary('-', rt.f(1), rt.swizzle(color, 'b'), 1, 'float'), 1, 'float'))
+            end
+            return hsv2rgb__vec3.call(color)
+          else
+            if rt.bool(_u_ridges)
+              color = rt.assign_swizzle(color, 'b', rt.binary('*', rt.binary('*', rt.f(4), rt.swizzle(color, 'b'), 1, 'float'), rt.binary('-', rt.f(1), rt.swizzle(color, 'b'), 1, 'float'), 1, 'float'))
+            end
+            color = rt.assign_swizzle(color, 'r', rt.binary('-', rt.binary('+', rt.binary('*', rt.binary('*', rt.swizzle(color, 'r'), _u_hueRange, 1, 'float'), rt.f(0.0099999997764825821), 1, 'float'), rt.f(1), 1, 'float'), rt.binary('/', _u_hueRotation, rt.f(360), 1, 'float'), 1, 'float'))
+            return hsv2rgb__vec3.call(color)
+          end
+        end
       end
-      return color
     end
   end
   main__void = lambda do
@@ -540,9 +760,9 @@ run_pixel = lambda do |ctx, out|
     end
     _t = rt.f(1)
     if rt.bool(rt.binary('<', _u_speed, rt.f(0)))
-      _t = rt.binary('+', _u_time, offset__vec2_vec2.call(st, lf), 1, 'float')
+      _t = rt.binary('+', rt.component_wise('fract', _u_time), offset__vec2_vec2.call(st, lf), 1, 'float')
     else
-      _t = rt.binary('-', _u_time, offset__vec2_vec2.call(st, lf), 1, 'float')
+      _t = rt.binary('-', rt.component_wise('fract', _u_time), offset__vec2_vec2.call(st, lf), 1, 'float')
     end
     blend = rt.binary('*', rt.binary('*', periodicFunction__float.call(_t), rt.component_wise('abs', _u_speed), 1, 'float'), rt.f(0.0099999997764825821), 1, 'float')
     color = rt.assign_swizzle(color, 'rgb', multires__vec2_vec2_int_float_float.call(centered, freq, _u_octaves, rt.construct(1, _u_seed), blend))

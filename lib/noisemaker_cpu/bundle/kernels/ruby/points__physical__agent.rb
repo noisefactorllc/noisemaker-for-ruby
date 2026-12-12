@@ -3,7 +3,7 @@ run_pixel = lambda do |ctx, out|
   rt = ctx.rt
   u = ctx.uniforms
   g = {}
-  selectedDiffuse__vec2 = hash_uint_lcg__uint = hash__uint = noise2D__vec2 = fbm__vec2 = main__void = nil
+  selectedDiffuse__vec2 = baseColor__ivec2_vec4_float = keptBaseColor__vec4 = hash_uint_lcg__uint = hash__uint = noise2D__vec2 = fbm__vec2 = main__void = nil
   _retc = nil
   _u_resolution = u.key?('resolution') ? u['resolution'] : rt.construct(2, 0.0)
   _u_time = u.key?('time') ? u['time'] : rt.f(0.0)
@@ -13,21 +13,36 @@ run_pixel = lambda do |ctx, out|
   _u_drag = u.key?('drag') ? u['drag'] : rt.f(0.0)
   _u_deviation = u.key?('deviation') ? u['deviation'] : rt.f(0.0)
   _u_wander = u.key?('wander') ? u['wander'] : rt.f(0.0)
-  _u_inputTex = ctx.texture_binding('inputTex')
   _u_xyzTex = ctx.texture_binding('xyzTex')
   _u_velTex = ctx.texture_binding('velTex')
   _u_rgbaTex = ctx.texture_binding('rgbaTex')
   _u_diffuseTex = ctx.texture_binding('diffuseTex')
   _u_diffuseActive = u.key?('diffuseActive') ? u['diffuseActive'] : rt.f(0.0)
+  _u_baseColorTex = ctx.texture_binding('baseColorTex')
   g['outXYZ'] = rt.construct(4, 0.0)
   g['outVel'] = rt.construct(4, 0.0)
   g['outRGBA'] = rt.construct(4, 0.0)
+  g['outBaseColor'] = rt.construct(4, 0.0)
   selectedDiffuse__vec2 = lambda do |uv|
     uv = rt.copy(uv, 'float')
     pixel = nil; size = nil
     size = rt.texture_size(_u_diffuseTex)
     pixel = rt.component_wise('clamp', rt.construct(2, rt.construct(2, rt.construct(2, rt.binary('*', rt.component_wise('clamp', uv, rt.construct(2, rt.f(0)), rt.construct(2, rt.f(0.99999898672103882))), rt.construct(2, size), 2, 'float'))), 'int'), rt.construct(2, rt.i(0), 'int'), rt.binary('-', size, rt.i(1), 2, 'int'))
     return rt.texel_fetch(_u_diffuseTex, pixel, rt.i(0))
+  end
+  baseColor__ivec2_vec4_float = lambda do |coord, rgba, alive|
+    coord = rt.copy(coord, 'int')
+    rgba = rt.copy(rgba, 'float')
+    kept = nil
+    if rt.bool(rt.binary('>', alive, rt.f(1.5)))
+      return rgba
+    end
+    kept = rt.texel_fetch(_u_baseColorTex, coord, rt.i(0))
+    return rt.construct(4, (rt.bool(rt.binary('==', rt.swizzle(kept, 'a'), rt.f(0))) ? (rgba) : (kept)))
+  end
+  keptBaseColor__vec4 = lambda do |base|
+    base = rt.copy(base, 'float')
+    return rt.construct(4, (rt.bool(rt.binary('>', _u_diffuseActive, rt.f(0.5))) ? (rt.construct(4, rt.swizzle(base, 'rgb'), rt.component_wise('max', rt.swizzle(base, 'a'), rt.f(0.0039215688593685627)))) : (rt.construct(4, rt.f(0)))))
   end
   hash_uint_lcg__uint = lambda do |seed|
     state = nil; word = nil
@@ -73,12 +88,13 @@ run_pixel = lambda do |ctx, out|
     return v
   end
   main__void = lambda do
-    alive = nil; ax = nil; ay = nil; coord = nil; deviationMultiplier = nil; dragFactor = nil; needsRespawn = nil; noiseScale = nil; px = nil; py = nil; pz = nil; rgba = nil; seed_f = nil; stateSize = nil; vel = nil; vx = nil; vy = nil; vz = nil; wanderAngle = nil; wanderStrength = nil; wanderX = nil; wanderY = nil; xyz = nil
+    alive = nil; ax = nil; ay = nil; base = nil; coord = nil; deviationMultiplier = nil; dragFactor = nil; needsRespawn = nil; noiseScale = nil; px = nil; py = nil; pz = nil; rgba = nil; seed_f = nil; stateSize = nil; vel = nil; vx = nil; vy = nil; vz = nil; wanderAngle = nil; wanderPhase = nil; wanderStrength = nil; wanderX = nil; wanderY = nil; xyz = nil
     coord = rt.construct(2, rt.construct(2, rt.swizzle(ctx.frag_coord, 'xy')), 'int')
     stateSize = rt.texture_size(_u_xyzTex)
     xyz = rt.texel_fetch(_u_xyzTex, coord, rt.i(0))
     vel = rt.texel_fetch(_u_velTex, coord, rt.i(0))
     rgba = rt.texel_fetch(_u_rgbaTex, coord, rt.i(0))
+    base = baseColor__ivec2_vec4_float.call(coord, rgba, rt.swizzle(xyz, 'w'))
     px = rt.swizzle(xyz, 'x')
     py = rt.swizzle(xyz, 'y')
     pz = rt.swizzle(xyz, 'z')
@@ -91,11 +107,13 @@ run_pixel = lambda do |ctx, out|
       g['outXYZ'].replace((xyz).map { |c| rt.f32(c) })
       g['outVel'].replace((vel).map { |c| rt.f32(c) })
       g['outRGBA'].replace((rgba).map { |c| rt.f32(c) })
+      g['outBaseColor'].replace((keptBaseColor__vec4.call(base)).map { |c| rt.f32(c) })
       return
     end
     deviationMultiplier = rt.binary('+', rt.f(1), rt.binary('*', rt.binary('*', rt.binary('-', seed_f, rt.f(0.5), 1, 'float'), _u_deviation, 1, 'float'), rt.f(2), 1, 'float'), 1, 'float')
     noiseScale = rt.f(2)
-    wanderAngle = rt.binary('*', rt.binary('*', fbm__vec2.call(rt.construct(2, (((((px)) * (noiseScale))) + (((_u_time) * (rt.f(0.5))))), (((((py)) * (noiseScale))) + (((_u_time) * (rt.f(0.5))))))), rt.f(6.2831850051879883), 1, 'float'), rt.f(2), 1, 'float')
+    wanderPhase = rt.binary('*', _u_time, rt.f(6.2831854820251465), 1, 'float')
+    wanderAngle = rt.binary('*', rt.binary('*', fbm__vec2.call(rt.construct(2, (((((px)) * (noiseScale))) + ((((((rt.component_wise('cos', wanderPhase)) - (rt.f(1))))) * (rt.f(0.5))))), (((((py)) * (noiseScale))) + ((((rt.component_wise('sin', wanderPhase))) * (rt.f(0.5))))))), rt.f(6.2831850051879883), 1, 'float'), rt.f(2), 1, 'float')
     wanderStrength = rt.binary('*', _u_wander, rt.f(0.0020000000949949026), 1, 'float')
     wanderX = rt.binary('*', rt.component_wise('cos', wanderAngle), wanderStrength, 1, 'float')
     wanderY = rt.binary('*', rt.component_wise('sin', wanderAngle), wanderStrength, 1, 'float')
@@ -116,10 +134,12 @@ run_pixel = lambda do |ctx, out|
       (begin g['outXYZ'][0] = rt.f32(px); g['outXYZ'][1] = rt.f32(py); g['outXYZ'][2] = rt.f32(pz); g['outXYZ'][3] = rt.f32(rt.f(0)); g['outXYZ'] end)
       (begin g['outVel'][0] = rt.f32(vx); g['outVel'][1] = rt.f32(vy); g['outVel'][2] = rt.f32(vz); g['outVel'][3] = rt.f32(seed_f); g['outVel'] end)
       g['outRGBA'].replace((rgba).map { |c| rt.f32(c) })
+      g['outBaseColor'].replace((keptBaseColor__vec4.call(base)).map { |c| rt.f32(c) })
     else
-      (begin g['outXYZ'][0] = rt.f32(px); g['outXYZ'][1] = rt.f32(py); g['outXYZ'][2] = rt.f32(pz); g['outXYZ'][3] = rt.f32(rt.f(1)); g['outXYZ'] end)
+      (begin g['outXYZ'][0] = rt.f32(px); g['outXYZ'][1] = rt.f32(py); g['outXYZ'][2] = rt.f32(pz); g['outXYZ'][3] = rt.f32(alive); g['outXYZ'] end)
       (begin g['outVel'][0] = rt.f32(vx); g['outVel'][1] = rt.f32(vy); g['outVel'][2] = rt.f32(vz); g['outVel'][3] = rt.f32(seed_f); g['outVel'] end)
-      g['outRGBA'].replace(((rt.bool(rt.binary('>', _u_diffuseActive, rt.f(0.5))) ? (selectedDiffuse__vec2.call(rt.swizzle(g['outXYZ'], 'xy'))) : (rgba))).map { |c| rt.f32(c) })
+      g['outRGBA'].replace(((rt.bool(rt.binary('>', _u_diffuseActive, rt.f(0.5))) ? (selectedDiffuse__vec2.call(rt.swizzle(g['outXYZ'], 'xy'))) : (base))).map { |c| rt.f32(c) })
+      g['outBaseColor'].replace((keptBaseColor__vec4.call(base)).map { |c| rt.f32(c) })
     end
   end
   main__void.call
@@ -129,5 +149,7 @@ run_pixel = lambda do |ctx, out|
   out[4] = rt.f32(c1[0]); out[5] = rt.f32(c1[1]); out[6] = rt.f32(c1[2]); out[7] = rt.f32(c1[3])
   c2 = g['outRGBA']
   out[8] = rt.f32(c2[0]); out[9] = rt.f32(c2[1]); out[10] = rt.f32(c2[2]); out[11] = rt.f32(c2[3])
+  c3 = g['outBaseColor']
+  out[12] = rt.f32(c3[0]); out[13] = rt.f32(c3[1]); out[14] = rt.f32(c3[2]); out[15] = rt.f32(c3[3])
 end
-{ kernel: run_pixel, uses_derivatives: false, output_names: ["outXYZ", "outVel", "outRGBA"] }
+{ kernel: run_pixel, uses_derivatives: false, output_names: ["outXYZ", "outVel", "outRGBA", "outBaseColor"] }

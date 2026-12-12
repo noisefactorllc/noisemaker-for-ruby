@@ -3,7 +3,7 @@ run_pixel = lambda do |ctx, out|
   rt = ctx.rt
   u = ctx.uniforms
   g = {}
-  hash11__float = hash22__vec2 = lum__vec3 = main__void = nil
+  nm_hash_u32__uint = nm_hash_uvec2__uvec2 = nm_hash_uvec3__uvec3 = nm_hash_uvec4__uvec4 = nm_pcg3d__uvec3 = nm_hash_to_unorm__uint = nm_seed_u32__int = nm_rand_u32__uint_uint = nm_rand_f32__uint_uint = nm_lattice_i32__float = nm_lattice_ivec2__vec2 = nm_lattice_ivec3__vec3 = nm_cell_hash2__ivec2_uint = nm_cell_hash3__ivec3_uint = lum__vec3 = main__void = nil
   _retc = nil
   _u_resolution = u.key?('resolution') ? u['resolution'] : rt.construct(2, 0.0)
   _u_seed = u.key?('seed') ? u['seed'] : 0
@@ -14,33 +14,85 @@ run_pixel = lambda do |ctx, out|
   _u_bufTex = ctx.texture_binding('bufTex')
   _u_inputTex = ctx.texture_binding('inputTex')
   g['fragColor'] = rt.construct(4, 0.0)
-  hash11__float = lambda do |x|
-    return rt.component_wise('fract', rt.construct(1, rt.binary('*', rt.construct(1, rt.component_wise('sin', rt.construct(1, rt.binary('*', rt.construct(1, x), rt.f(12.989800453186035), 1, 'float')))), rt.f(43758.546875), 1, 'float')))
+  nm_hash_u32__uint = lambda do |_u|
+    state = nil; word = nil
+    state = rt.to_uint(rt.binary('+', rt.umul(_u, rt.i(747796405)), rt.i(2891336453)))
+    word = rt.umul(rt.to_uint(rt.binary('^', rt.ushr(state, rt.binary('+', rt.ushr(state, rt.i(28)), rt.i(4))), state)), rt.i(277803737))
+    return rt.to_uint(rt.binary('^', rt.ushr(word, rt.i(22)), word))
   end
-  hash22__vec2 = lambda do |p|
+  nm_hash_uvec2__uvec2 = lambda do |v|
+    v = rt.copy(v, 'uint')
+    return rt.nm_hash_u32(rt.binary('^', rt.swizzle(v, 'x'), rt.nm_hash_u32(rt.swizzle(v, 'y')), 1, 'uint'))
+  end
+  nm_hash_uvec3__uvec3 = lambda do |v|
+    v = rt.copy(v, 'uint')
+    return rt.nm_hash_u32(rt.binary('^', rt.swizzle(v, 'x'), rt.nm_hash_u32(rt.binary('^', rt.swizzle(v, 'y'), rt.nm_hash_u32(rt.swizzle(v, 'z')), 1, 'uint')), 1, 'uint'))
+  end
+  nm_hash_uvec4__uvec4 = lambda do |v|
+    v = rt.copy(v, 'uint')
+    return rt.nm_hash_u32(rt.binary('^', rt.swizzle(v, 'x'), rt.nm_hash_u32(rt.binary('^', rt.swizzle(v, 'y'), rt.nm_hash_u32(rt.binary('^', rt.swizzle(v, 'z'), rt.nm_hash_u32(rt.swizzle(v, 'w')), 1, 'uint')), 1, 'uint')), 1, 'uint'))
+  end
+  nm_pcg3d__uvec3 = lambda do |v|
+    v = rt.copy(v, 'uint')
+    v.replace(rt.binary('+', rt.binary('*', v, rt.i(1664525), 3, 'uint'), rt.i(1013904223), 3, 'uint'))
+    v = rt.assign_swizzle(v, 'x', rt.binary('+', rt.swizzle(v, 'x'), rt.binary('*', rt.swizzle(v, 'y'), rt.swizzle(v, 'z'), 1, 'uint'), 1, 'uint'))
+    v = rt.assign_swizzle(v, 'y', rt.binary('+', rt.swizzle(v, 'y'), rt.binary('*', rt.swizzle(v, 'z'), rt.swizzle(v, 'x'), 1, 'uint'), 1, 'uint'))
+    v = rt.assign_swizzle(v, 'z', rt.binary('+', rt.swizzle(v, 'z'), rt.binary('*', rt.swizzle(v, 'x'), rt.swizzle(v, 'y'), 1, 'uint'), 1, 'uint'))
+    v.replace(rt.binary('^', v, rt.binary('>>', v, rt.i(16), 3, 'uint'), 3, 'uint'))
+    v = rt.assign_swizzle(v, 'x', rt.binary('+', rt.swizzle(v, 'x'), rt.binary('*', rt.swizzle(v, 'y'), rt.swizzle(v, 'z'), 1, 'uint'), 1, 'uint'))
+    v = rt.assign_swizzle(v, 'y', rt.binary('+', rt.swizzle(v, 'y'), rt.binary('*', rt.swizzle(v, 'z'), rt.swizzle(v, 'x'), 1, 'uint'), 1, 'uint'))
+    v = rt.assign_swizzle(v, 'z', rt.binary('+', rt.swizzle(v, 'z'), rt.binary('*', rt.swizzle(v, 'x'), rt.swizzle(v, 'y'), 1, 'uint'), 1, 'uint'))
+    return v
+  end
+  nm_hash_to_unorm__uint = lambda do |h|
+    return rt.binary('*', rt.construct(1, rt.binary('>>', h, rt.i(8), 1, 'uint')), rt.f(5.9604644775390625e-08), 1, 'float')
+  end
+  nm_seed_u32__int = lambda do |seed|
+    return rt.construct(1, seed, 'uint')
+  end
+  nm_rand_u32__uint_uint = lambda do |seed, index|
+    return rt.nm_hash_uvec2(rt.construct(2, seed, index, 'uint'))
+  end
+  nm_rand_f32__uint_uint = lambda do |seed, index|
+    return rt.nm_hash_to_unorm(rt.nm_rand_u32(seed, index))
+  end
+  nm_lattice_i32__float = lambda do |x|
+    return rt.construct(1, rt.component_wise('floor', x), 'int')
+  end
+  nm_lattice_ivec2__vec2 = lambda do |p|
     p = rt.copy(p, 'float')
-    __vector_write_0_0 = nil; __vector_write_0_1 = nil
-    (begin __vector_write_0_0 = rt.dot(p, rt.construct(2, rt.f(127.09999847412109), rt.f(311.70001220703125))); __vector_write_0_1 = rt.dot(p, rt.construct(2, rt.f(269.5), rt.f(183.30000305175781))); p[0] = rt.f32(__vector_write_0_0); p[1] = rt.f32(__vector_write_0_1); p end)
-    return rt.component_wise('fract', rt.construct(2, rt.f32(((rt.component_wise('sin', p[0])) * (rt.f(43758.546875)))), rt.f32(((rt.component_wise('sin', p[1])) * (rt.f(43758.546875))))))
+    return rt.construct(2, rt.construct(2, rt.component_wise('floor', p)), 'int')
+  end
+  nm_lattice_ivec3__vec3 = lambda do |p|
+    p = rt.copy(p, 'float')
+    return rt.construct(3, rt.construct(3, rt.component_wise('floor', p)), 'int')
+  end
+  nm_cell_hash2__ivec2_uint = lambda do |cell, seed|
+    cell = rt.copy(cell, 'int')
+    return rt.nm_hash_uvec3(rt.construct(3, rt.construct(1, rt.swizzle(cell, 'x'), 'uint'), rt.construct(1, rt.swizzle(cell, 'y'), 'uint'), seed, 'uint'))
+  end
+  nm_cell_hash3__ivec3_uint = lambda do |cell, seed|
+    cell = rt.copy(cell, 'int')
+    return rt.nm_hash_uvec4(rt.construct(4, rt.construct(1, rt.swizzle(cell, 'x'), 'uint'), rt.construct(1, rt.swizzle(cell, 'y'), 'uint'), rt.construct(1, rt.swizzle(cell, 'z'), 'uint'), seed, 'uint'))
   end
   lum__vec3 = lambda do |c|
     c = rt.copy(c, 'float')
     return rt.binary('+', rt.binary('+', rt.binary('*', rt.f(0.2125999927520752), rt.swizzle(c, 'r'), 1, 'float'), rt.binary('*', rt.f(0.71520000696182251), rt.swizzle(c, 'g'), 1, 'float'), 1, 'float'), rt.binary('*', rt.f(0.072200000286102295), rt.swizzle(c, 'b'), 1, 'float'), 1, 'float')
   end
   main__void = lambda do
-    _for0_first = nil; bufferEmpty = nil; c = nil; d = nil; dt = nil; dye = nil; falloff = nil; fragCoord = nil; grad = nil; i = nil; iDye = nil; iForce = nil; idf = nil; lc = nil; lr = nil; lu = nil; prev = nil; r2 = nil; radius = nil; seedF = nil; sign = nil; tangent = nil; texSize = nil; texel = nil; uv = nil; vel = nil
+    _for0_first = nil; baseIdx = nil; bufferEmpty = nil; c = nil; d = nil; dt = nil; dye = nil; falloff = nil; fragCoord = nil; grad = nil; i = nil; iDye = nil; iForce = nil; lc = nil; lr = nil; lu = nil; prev = nil; r2 = nil; radius = nil; seedU = nil; sign = nil; tangent = nil; texSize = nil; texel = nil; uv = nil; vel = nil
     texSize = rt.texture_size(_u_bufTex)
     fragCoord = rt.swizzle(ctx.frag_coord, 'xy')
     uv = rt.construct(2, rt.fdiv(fragCoord, rt.construct_raw(2, rt.construct(2, texSize))))
     prev = rt.texture(_u_bufTex, uv)
     bufferEmpty = rt.binary('==', rt.swizzle(prev, 'a'), rt.f(0))
     dye = rt.f(0.0)
-    seedF = rt.f(0.0)
+    seedU = 0
     vel = rt.construct(2, 0.0)
     if rt.bool((rt.bool(_u_resetState) || rt.bool(bufferEmpty) ? 1 : 0))
       vel = rt.construct(2, rt.f(0))
       dye = rt.f(0)
-      seedF = rt.construct(1, _u_seed)
+      seedU = rt.nm_seed_u32(_u_seed)
       i = rt.i(0)
       _for0_first = true
       (0..1048575).each do |_for0|
@@ -51,10 +103,10 @@ run_pixel = lambda do |ctx, out|
         unless rt.bool(rt.binary('<', i, rt.i(9)))
           break
         end
-        idf = rt.construct(1, i)
-        c = hash22__vec2.call(rt.construct(2, (((((idf) * (rt.f(7.309999942779541)))) + (rt.f(1)))), (((((seedF) * (rt.f(13.699999809265137)))) + (idf)))))
-        sign = (rt.bool(rt.binary('>', hash11__float.call(rt.binary('+', rt.binary('*', idf, rt.f(4.1700000762939453), 1, 'float'), rt.binary('*', seedF, rt.f(5.9000000953674316), 1, 'float'), 1, 'float')), rt.f(0.5))) ? (rt.f(1)) : (rt.unary('-', rt.f(1))))
-        radius = rt.binary('+', rt.f(0.10000000149011612), rt.binary('*', rt.f(0.059999998658895493), hash11__float.call(rt.binary('+', rt.binary('*', idf, rt.f(2.1099998950958252), 1, 'float'), seedF, 1, 'float')), 1, 'float'), 1, 'float')
+        baseIdx = rt.binary('*', rt.construct(1, i, 'uint'), rt.i(4), 1, 'uint')
+        c = rt.construct(2, rt.nm_rand_f32(seedU, baseIdx), rt.nm_rand_f32(seedU, rt.binary('+', baseIdx, rt.i(1), 1, 'uint')))
+        sign = (rt.bool(rt.binary('>', rt.nm_rand_f32(seedU, rt.binary('+', baseIdx, rt.i(2), 1, 'uint')), rt.f(0.5))) ? (rt.f(1)) : (rt.unary('-', rt.f(1))))
+        radius = rt.binary('+', rt.f(0.10000000149011612), rt.binary('*', rt.f(0.059999998658895493), rt.nm_rand_f32(seedU, rt.binary('+', baseIdx, rt.i(3), 1, 'uint')), 1, 'float'), 1, 'float')
         d = rt.construct(2, rt.binary_raw('-', uv, c, 2, 'float'))
         r2 = rt.dot(d, d)
         falloff = rt.component_wise('exp', rt.fdiv(rt.unary('-', r2), rt.binary('*', rt.binary('*', rt.f(2), radius, 1, 'float'), radius, 1, 'float')))
