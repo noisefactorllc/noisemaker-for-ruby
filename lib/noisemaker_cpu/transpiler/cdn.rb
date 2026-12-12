@@ -600,9 +600,6 @@ module NoisemakerCpu
         match && match[1]
       end
 
-      # The effect id is authoritative: a definition that omits its own
-      # namespace or func field must not leave a caller with a bare category
-      # in an error message or a missing pass record.
       def self._fill_identity(effect_id, result)
         namespace, func = effect_id.split("/", 2)
         result["namespace"] = namespace

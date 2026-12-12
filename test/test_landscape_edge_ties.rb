@@ -30,10 +30,6 @@ class TestLandscapeEdgeTies < Minitest::Test
       frame[offset, 4].unpack("C*")
     end
     middle = (WIDTH - 1) / 2
-    # The lit face color comes from the frame, not from a fixed white: the
-    # landscape shading owns the cliff's lit value. The corner pixel holds the
-    # background, so excluding it keeps a mostly background column from
-    # supplying the lit color.
     background = pixel.call(0, 0)
     lit = (0...HEIGHT).map { |y| pixel.call(middle - 1, y) }
                      .reject { |color| color == background }
