@@ -174,14 +174,6 @@ class TestInheritedStateSize < Minitest::Test
     refute state["params"].key?("stateSize")
   end
 
-  def test_state_size_texture_inherits_from_group_owner_without_inherit_flag
-    eff = inherit_effect(declare_state_size: false)
-    eff["textures"]["global_join_base_color"]["width"] = { "param" => "stateSize", "default" => 256 }
-    eff["textures"]["global_join_base_color"]["height"] = { "param" => "stateSize", "default" => 256 }
-    assert_equal 8, state_for(eff, 8)["params"]["stateSize"]
-    assert_equal 256, state_for(eff, nil)["params"]["stateSize"]
-  end
-
   def test_animated_generator_before_points_emit_preserves_owner_state_size_for_behaviors
     program = <<~DSL
       search synth, points, render

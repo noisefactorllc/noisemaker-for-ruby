@@ -419,7 +419,8 @@ module NoisemakerCpu
       uniforms
     end
 
-    # A texture dimension spec reading the group's shared `stateSize`: it
+    # A texture dimension spec reading the group's shared `stateSize` through
+    # the `inherit: true` flag (upstream's inherited texture dimension): it
     # resolves against the scope's stateSize — `pointsEmit`'s value — and never
     # the behavior's own default over it. Every particle behavior's
     # `global_<behavior>_base_color` memory is sized this way, and several
@@ -431,7 +432,7 @@ module NoisemakerCpu
 
         %w[width height].each do |axis|
           spec = texture[axis]
-          return true if spec.is_a?(Hash) && spec["param"] == "stateSize"
+          return true if spec.is_a?(Hash) && spec["inherit"] == true && spec["param"] == "stateSize"
         end
       end
       false
