@@ -1634,10 +1634,16 @@ module NoisemakerCpu
         binding = bindings[call["name"]]
         if binding && binding["kind"] == "alias"
           call = call.merge("name" => binding["name"])
-        elsif binding
-          _throw("Binding \"#{call['name']}\" is not callable", call["loc"]) unless binding["kind"] == "partial"
-
+        elsif binding && binding["kind"] == "partial"
           call = _merge_partial(binding["call"], call)
+        elsif binding
+          # Upstream resolveCall leaves a call alone when the name's symbol holds a
+          # value: the call resolves as an ordinary effect call, and the value is
+          # substituted only in value positions. A name no effect answers still
+          # refuses the call.
+          if !_resolve_effect(call["name"], call["namespace"] ? [call["namespace"]] : search, effects)
+            _throw("Binding \"#{call['name']}\" is not callable", call["loc"])
+          end
         end
         read = %w[read read3d].include?(call["name"])
         metadata = {}
