@@ -419,8 +419,7 @@ module NoisemakerCpu
       uniforms
     end
 
-    # A texture dimension spec reading the group's shared `stateSize` through
-    # the `inherit: true` flag (upstream's inherited texture dimension): it
+    # A texture dimension spec reading the group's shared `stateSize`: it
     # resolves against the scope's stateSize — `pointsEmit`'s value — and never
     # the behavior's own default over it. Every particle behavior's
     # `global_<behavior>_base_color` memory is sized this way, and several
@@ -432,7 +431,7 @@ module NoisemakerCpu
 
         %w[width height].each do |axis|
           spec = texture[axis]
-          return true if spec.is_a?(Hash) && spec["inherit"] == true && spec["param"] == "stateSize"
+          return true if spec.is_a?(Hash) && spec["param"] == "stateSize"
         end
       end
       false
@@ -1212,18 +1211,17 @@ module NoisemakerCpu
       # comes from the step that declares `global_xyz`, not from the group's first
       # step.
       owner_size = nil
+      owner_state_index = 0
       particle_surfaces = nil
       if group["steps"].length > 1
         owner_state_step = group["steps"].find do |step|
           (step.dig("definition", "textures") || {}).key?("global_xyz")
         end || group["steps"][0]
-        owner_size =
-          if owner_state_step["params"].key?("stateSize")
-            owner_state_step["params"]["stateSize"]
-          else
-            spec = (owner_state_step.dig("definition", "params") || {})["stateSize"]
-            spec.is_a?(Hash) && spec.key?("default") ? spec["default"] : nil
-          end
+        owner_state_index = group["steps"].index(owner_state_step)
+        owner_normalized, = _normalize_iteration_params(
+          owner_state_step["definition"], owner_state_step["params"], {}, seed, time: time
+        )
+        owner_size = owner_normalized["stateSize"]
       end
       states = []
       group["steps"].each_with_index do |step, index|
@@ -1233,11 +1231,11 @@ module NoisemakerCpu
         end
         inherited = is_particle_owner ? nil : particle_surfaces
         inputs = _iteration_step_inputs(step, group_input, surfaces, external_textures, particle_surfaces: inherited)
-        if index.zero?
+        if index == owner_state_index
           states << _initialize_iteration_state(
             step["definition"], step["params"], inputs, seed, width, height, time: time
           )
-          owner_size = states[0]["params"]["stateSize"] if group["steps"].length > 1
+          owner_size = states[index]["params"]["stateSize"] if group["steps"].length > 1
         else
           states << _initialize_iteration_state(
             step["definition"], step["params"], inputs, seed, width, height,

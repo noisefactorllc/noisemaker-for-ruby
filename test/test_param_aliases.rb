@@ -173,4 +173,23 @@ class TestInheritedStateSize < Minitest::Test
     state = state_for(eff, 8)
     refute state["params"].key?("stateSize")
   end
+
+  def test_state_size_texture_inherits_from_group_owner_without_inherit_flag
+    eff = inherit_effect(declare_state_size: false)
+    eff["textures"]["global_join_base_color"]["width"] = { "param" => "stateSize", "default" => 256 }
+    eff["textures"]["global_join_base_color"]["height"] = { "param" => "stateSize", "default" => 256 }
+    assert_equal 8, state_for(eff, 8)["params"]["stateSize"]
+    assert_equal 256, state_for(eff, nil)["params"]["stateSize"]
+  end
+
+  def test_animated_generator_before_points_emit_preserves_owner_state_size_for_behaviors
+    program = <<~DSL
+      search synth, points, render
+      perlin().pointsEmit(stateSize: 64, iterationCount: 1).dla().pointsRender().write(o0)
+      render(o0)
+    DSL
+    surface = render.render_dsl(program, width: 8, height: 8, seed: 1, time: 0.25)
+    assert_equal 8, surface.width
+    assert_equal 8, surface.height
+  end
 end
