@@ -107,6 +107,23 @@ module NoisemakerCpu
         return 1 if value == true || value == 1 || value.to_s.strip.match?(/\A(?:1|true|yes|on)\z/i)
         return 0 if value == false || value == 0 || value.to_s.strip.match?(/\A(?:0|false|no|off)\z/i)
         raise ArgumentError, "expected true/false, 1/0, yes/no or on/off"
+      when "string"
+        # The pinned authority requires a string, resolves a bare or dotted
+        # choice key to its canonical choice value, and rejects any other value
+        # on a parameter that declares choices.
+        raise ArgumentError, "expected a string" unless value.is_a?(String)
+
+        if spec["choices"].is_a?(Hash)
+          options = spec["choices"].compact
+          # A trailing dot splits to an empty key, which the authority rejects.
+          key = value.include?(".") ? value.split(".", -1).last : value
+          if options.key?(key)
+            value = options[key]
+          elsif !options.value?(value)
+            raise ArgumentError, "expected one of: #{options.keys.join(', ')}"
+          end
+        end
+        value
       when "color", "vec2", "vec3", "vec4", "mat3"
         if type == "color" && value.is_a?(String)
           hex = value.delete_prefix("#")
